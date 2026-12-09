@@ -7,6 +7,44 @@ nav_order: 1
 
 ----
 
+## Form Focus Android binary fork
+
+This repository contains the committed source used to build the Form Focus
+custom Android MediaPipe core and vision binaries. The maintained implementation
+is on the `FORM-FOCUS-MASTER` branch. This summary is limited to source, tests,
+build targets, and technical notes visible in this repository.
+
+### Binary-facing changes
+
+* `PoseLandmarker` accepts app-prepared CPU tensors and OpenGL shader-storage
+  buffers in video mode, alongside image and texture inputs.
+* `PreparedPoseSession` provides two reusable CPU or GPU input slots with
+  explicit acquire, submit, abandon, poison, and teardown lifetimes across the
+  Java and JNI boundary.
+* Single-pose video results can be written into a caller-provided flat float
+  array containing pose state, detector telemetry, normalized landmarks, world
+  landmarks, auxiliary landmarks, and an optional native rectangle.
+* Pose graph options expose app tensor input, app-owned projection, external
+  crop handling, reset control, and a stateless tracked-landmark path while
+  retaining the full-frame acquisition path.
+* GPU texture packet creation supports explicit producer synchronization and
+  release callbacks. The graph-side GL support includes synchronization tests.
+* Tensor storage can be reused through the added tensor buffer pool. The
+  XNNPACK and interpreter-delegate paths include thread-count propagation,
+  allocation reuse, and cache-handling changes.
+* The OpenCV image-to-tensor converter and pose tensor calculators include
+  source-visible crop, warp, tensor, and detection-path changes with focused
+  tests.
+* Java, JNI, calculator, graph, tensor-pool, GPU synchronization, and pose-video
+  tests cover the custom interfaces and their ownership rules.
+
+The exact maintained delta can be reviewed with
+`git diff master...FORM-FOCUS-MASTER`. Design and evidence notes are in
+[`docs/gpu_texture_producer_sync_2026_09_15.md`](docs/gpu_texture_producer_sync_2026_09_15.md),
+[`docs/adaptive_family_state_handoff_2026_09_26.md`](docs/adaptive_family_state_handoff_2026_09_26.md),
+and
+[`docs/mediapipe_android_boundary_optimization_opportunities_2026_11_22.md`](docs/mediapipe_android_boundary_optimization_opportunities_2026_11_22.md).
+
 **Attention:** *We have moved to
 [https://developers.google.com/mediapipe](https://developers.google.com/mediapipe)
 as the primary developer documentation site for MediaPipe as of April 3, 2023.*
