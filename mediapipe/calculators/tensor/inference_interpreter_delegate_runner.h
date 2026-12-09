@@ -15,18 +15,39 @@
 #ifndef MEDIAPIPE_CALCULATORS_TENSOR_INFERENCE_INTERPRETER_DELEGATE_RUNNER_H_
 #define MEDIAPIPE_CALCULATORS_TENSOR_INFERENCE_INTERPRETER_DELEGATE_RUNNER_H_
 
+#include <cstdint>
+#include <functional>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "absl/status/statusor.h"
 #include "mediapipe/calculators/tensor/inference_runner.h"
 #include "mediapipe/calculators/tensor/tflite_delegate_ptr.h"
 #include "mediapipe/framework/api2/packet.h"
+#include "mediapipe/framework/inference_diagnostics_service.h"
 #include "mediapipe/util/tflite/tflite_model_loader.h"
 #include "tflite/c/c_api_types.h"
 #include "tflite/core/api/op_resolver.h"
 
 namespace mediapipe {
+
+// Optional per-instance metadata and strict coverage policy captured during
+// interpreter/delegate setup and runtime invocations.
+struct InferenceRunnerDiagnosticsConfig {
+  std::string node_name;
+  std::string requested_backend = "TFLITE";
+  std::string selected_driver_name;
+  int selected_driver_type = -1;
+  std::string selected_driver_type_name = "HOST_CPU";
+  std::string selected_driver_version;
+  int64_t selected_driver_feature_level = 0;
+  std::string precision = "fp32";
+  bool disallow_nnapi_cpu = false;
+  bool require_full_delegation = false;
+  std::function<int()> get_delegate_errno;
+  InferenceDiagnosticsCollector* collector = nullptr;
+};
 
 // Creates inference runner which run inference using newly initialized
 // interpreter and provided `delegate`.
@@ -50,7 +71,8 @@ CreateInferenceInterpreterDelegateRunner(
     int interpreter_num_threads,
     const mediapipe::InferenceCalculatorOptions::InputOutputConfig*
         input_output_config = nullptr,
-    bool enable_zero_copy_tensor_io = false);
+    bool enable_zero_copy_tensor_io = false,
+    const InferenceRunnerDiagnosticsConfig* diagnostics_config = nullptr);
 
 }  // namespace mediapipe
 

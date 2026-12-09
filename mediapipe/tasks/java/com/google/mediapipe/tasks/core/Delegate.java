@@ -21,4 +21,5 @@ public enum Delegate {
   GPU,
   NPU,
   LITERT,
+  NNAPI,
 }

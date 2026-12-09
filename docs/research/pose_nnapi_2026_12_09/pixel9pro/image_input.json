@@ -1,0 +1,40 @@
+{
+  "fixture": "/home/michaeljohnson/StudioProjects/PoseDetectionApp/app/src/main/assets/benchmark_fixtures/object_detection/kettlebell/01138_PXL_20251006_171537184_frame_00914.jpg",
+  "fixture_sha256": "38b3834a1d9daf9b9175d57304dfa2e7a6f646fa6983d0c23981860c453097ea",
+  "input_basename": "landmarks_image.raw",
+  "input_sha256": "548e4f2c7f51549e47fab55c64937a60fc44326e95fbac0e26e61b332d045596",
+  "shape": [
+    1,
+    256,
+    256,
+    3
+  ],
+  "dtype": "float32 little endian",
+  "preparation": "Full 320x320 RGB image bilinearly resized to 256x256 with Pillow, divided by 255. No detector ROI, rotation, or MediaPipe preprocessing reconstruction.",
+  "purpose": "Identical image-derived inputs for raw model CPU/NNAPI parity; not end-to-end pose accuracy.",
+  "detector_input": {
+    "input_basename": "detector_image.raw",
+    "sha256": "3f9b4b05e1d97c896674010831c2a000f8308879a383da714d53fa0d58eddff8",
+    "shape": [
+      1,
+      224,
+      224,
+      3
+    ],
+    "normalization": "(RGB - 127.5) / 127.5",
+    "resize": "Pillow BILINEAR 320x320 to224x224; no MediaPipe transform"
+  },
+  "landmark_model_metadata_normalization": {
+    "mean": [
+      0.0
+    ],
+    "std": [
+      255.0
+    ],
+    "verified_models": [
+      "lite",
+      "full",
+      "heavy"
+    ]
+  }
+}

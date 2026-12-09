@@ -173,6 +173,11 @@ public class TaskRunner implements AutoCloseable {
     return packetCreator;
   }
 
+  /** Returns per-model-instance inference diagnostics collected by this task graph as JSON. */
+  public String getInferenceDiagnosticsJson() {
+    return packetCreator.getInferenceDiagnosticsJson();
+  }
+
   /**
    * A synchronous method for processing batch data.
    *

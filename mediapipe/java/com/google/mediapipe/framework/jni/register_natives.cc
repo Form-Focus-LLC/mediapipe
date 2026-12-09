@@ -250,6 +250,13 @@ void RegisterPacketCreatorNatives(JNIEnv* env) {
                      "nativeWriteFlatPoseResult", "(JJJJZ[F)Z",
                      (void*)&PACKET_CREATOR_METHOD(nativeWriteFlatPoseResult));
   AddJNINativeMethod(&packet_creator_methods, packet_creator,
+                     "nativeGetNnapiDevicesJson", "()Ljava/lang/String;",
+                     (void*)&PACKET_CREATOR_METHOD(nativeGetNnapiDevicesJson));
+  AddJNINativeMethod(
+      &packet_creator_methods, packet_creator,
+      "nativeGetInferenceDiagnosticsJson", "(J)Ljava/lang/String;",
+      (void*)&PACKET_CREATOR_METHOD(nativeGetInferenceDiagnosticsJson));
+  AddJNINativeMethod(&packet_creator_methods, packet_creator,
                      "nativeCreateRgbImage", "(JLjava/nio/ByteBuffer;II)J",
                      (void*)&PACKET_CREATOR_METHOD(nativeCreateRgbImage));
   AddJNINativeMethod(&packet_creator_methods, packet_creator,

@@ -1,0 +1,20 @@
+--- a/tflite/delegates/nnapi/nnapi_delegate.cc
++++ b/tflite/delegates/nnapi/nnapi_delegate.cc
+@@ -1951,6 +1951,8 @@
+         int new_tensor_index = -1;
+         TF_LITE_ENSURE_OK(context_,
+                           context_->AddTensors(context_, 1, &new_tensor_index));
++        // AddTensors may reallocate context_->tensors. Refresh the source.
++        tensor = &context_->tensors[tensor_index];
+         TfLiteTensor* new_tensor = &context_->tensors[new_tensor_index];
+         new_tensor->type = kTfLiteUInt8;
+         new_tensor->allocation_type = kTfLiteDynamic;
+@@ -1981,6 +1983,8 @@
+         int new_tensor_index = -1;
+         TF_LITE_ENSURE_OK(context_,
+                           context_->AddTensors(context_, 1, &new_tensor_index));
++        // AddTensors may reallocate context_->tensors. Refresh the source.
++        tensor = &context_->tensors[tensor_index];
+         TfLiteTensor* new_tensor = &context_->tensors[new_tensor_index];
+         new_tensor->type = kTfLiteFloat32;
+         new_tensor->allocation_type = kTfLiteDynamic;

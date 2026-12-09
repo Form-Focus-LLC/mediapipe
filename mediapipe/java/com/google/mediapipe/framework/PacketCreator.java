@@ -175,6 +175,16 @@ public class PacketCreator {
         out);
   }
 
+  /** Enumerates Android NNAPI drivers visible to this process as a JSON document. */
+  public static String getNnapiDevicesJson() {
+    return nativeGetNnapiDevicesJson();
+  }
+
+  /** Returns per-model-instance inference diagnostics collected on this graph instance as JSON. */
+  public String getInferenceDiagnosticsJson() {
+    return nativeGetInferenceDiagnosticsJson(mediapipeGraph.getNativeHandle());
+  }
+
   private native long nativeCreatePoseTensor(long context, boolean allocate);
   private native ByteBuffer nativeGetCpuPoseTensorBuffer(long packet);
   private native long nativeCreatePoseTensorFromGlBuffer(long context, int buffer);
@@ -195,6 +205,8 @@ public class PacketCreator {
       long poseRects,
       boolean poseDetectorRan,
       float[] out);
+  private static native String nativeGetNnapiDevicesJson();
+  private native String nativeGetInferenceDiagnosticsJson(long context);
 
   /**
    * Create a MediaPipe Packet that contains a pointer to another MediaPipe packet.

@@ -1,0 +1,41 @@
+{
+  "pillow_version": "12.3.0",
+  "numpy_version": "2.5.3",
+  "fixture": "/home/michaeljohnson/StudioProjects/PoseDetectionApp/app/src/main/assets/benchmark_fixtures/object_detection/kettlebell/01138_PXL_20251006_171537184_frame_00914.jpg",
+  "fixture_sha256": "38b3834a1d9daf9b9175d57304dfa2e7a6f646fa6983d0c23981860c453097ea",
+  "note": "Landmark input uses full-image resize, not a MediaPipe detector ROI.",
+  "files": {
+    "detector.tflite": {
+      "bytes": 2959046,
+      "sha256": "04f5a96483f8ce5913f8730ad2aa0c4c999c80a4b75653bc0e4712de18e104b2"
+    },
+    "detector_image.raw": {
+      "bytes": 602112,
+      "sha256": "3f9b4b05e1d97c896674010831c2a000f8308879a383da714d53fa0d58eddff8"
+    },
+    "detector_zero.raw": {
+      "bytes": 602112,
+      "sha256": "ad8c5f4d30e45b2a50f7f4d1f347f64d613c6fbcd92c54ca746ab077f402d8cc"
+    },
+    "landmarks_full.tflite": {
+      "bytes": 6438874,
+      "sha256": "82be6d591b9dad7d29fe21dc9fd892bf8b9602c458fb05209283de8282a0c488"
+    },
+    "landmarks_heavy.tflite": {
+      "bytes": 27704918,
+      "sha256": "a0fe0e6cbaeb36b6075fe520cfca38b0e212b258b6c4c6caf407c7ef5e3ff55c"
+    },
+    "landmarks_image.raw": {
+      "bytes": 786432,
+      "sha256": "548e4f2c7f51549e47fab55c64937a60fc44326e95fbac0e26e61b332d045596"
+    },
+    "landmarks_lite.tflite": {
+      "bytes": 2818390,
+      "sha256": "ad6cfd3c903eb31a4ee788b809e45ecf9fa69923b69b9f3f2d9ae616ff433e58"
+    },
+    "landmarks_zero.raw": {
+      "bytes": 786432,
+      "sha256": "599c1bb5ffd4b87229a81958f33f1060821cd01cd7aa7ccafa0d862f4522f3f6"
+    }
+  }
+}

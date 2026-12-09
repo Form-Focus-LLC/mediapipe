@@ -101,6 +101,10 @@ public abstract class BaseOptions {
             delegateMatchesDelegateOptions =
                 options.delegateOptions().get() instanceof DelegateOptions.LiteRtOptions;
             break;
+          case NNAPI:
+            delegateMatchesDelegateOptions =
+                options.delegateOptions().get() instanceof DelegateOptions.NnapiOptions;
+            break;
         }
         if (!delegateMatchesDelegateOptions) {
           throw new IllegalArgumentException(
@@ -269,6 +273,61 @@ public abstract class BaseOptions {
         public abstract Builder setNpuOptions(NpuOptions npuOptions);
 
         public abstract LiteRtOptions build();
+      }
+    }
+
+    /** Options for Android NNAPI delegate execution. */
+    @AutoValue
+    public abstract static class NnapiOptions extends DelegateOptions {
+      /** Explicit NNAPI driver name selected from enumerated device drivers (non-empty). */
+      public abstract String acceleratorName();
+
+      /** Explicit permission for NNAPI to relax FP32 computation to FP16. */
+      public abstract boolean allowFp16();
+
+      /** Disallows NNAPI's reference CPU fallback driver when targeting an accelerator. */
+      public abstract boolean disallowNnapiCpu();
+
+      /** Fails initialization when executable compute operations fall back outside NNAPI. */
+      public abstract boolean requireFullDelegation();
+
+      abstract Optional<String> cacheDir();
+
+      abstract Optional<String> modelToken();
+
+      public abstract Builder toBuilder();
+
+      public static Builder builder() {
+        return new AutoValue_BaseOptions_DelegateOptions_NnapiOptions.Builder()
+            .setDisallowNnapiCpu(true)
+            .setRequireFullDelegation(true);
+      }
+
+      /** Builder for {@link NnapiOptions}. */
+      @AutoValue.Builder
+      public abstract static class Builder {
+        public abstract Builder setAcceleratorName(String acceleratorName);
+
+        public abstract Builder setAllowFp16(boolean allowFp16);
+
+        public abstract Builder setDisallowNnapiCpu(boolean disallowNnapiCpu);
+
+        public abstract Builder setRequireFullDelegation(boolean requireFullDelegation);
+
+        public abstract Builder setCacheDir(String cacheDir);
+
+        public abstract Builder setModelToken(String modelToken);
+
+        abstract NnapiOptions autoBuild();
+
+        public final NnapiOptions build() {
+          NnapiOptions options = autoBuild();
+          if (options.acceleratorName().trim().isEmpty()) {
+            throw new IllegalArgumentException(
+                "NNAPI acceleratorName must be a non-empty enumerated driver name.");
+          }
+          return options;
+        }
       }
     }
   }

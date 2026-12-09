@@ -14,18 +14,23 @@
 
 #include "mediapipe/calculators/tensor/inference_interpreter_delegate_runner.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
-#include <algorithm>
 #include <cstring>
+#include <functional>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
-#include "absl/container/flat_hash_set.h"
 #include "absl/cleanup/cleanup.h"
+#include "absl/container/flat_hash_map.h"
+#include "absl/container/flat_hash_set.h"
+#include "absl/log/absl_log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
 #include "mediapipe/calculators/tensor/inference_calculator_utils.h"
 #include "mediapipe/calculators/tensor/inference_feedback_manager.h"
 #include "mediapipe/calculators/tensor/inference_io_mapper.h"
@@ -34,9 +39,11 @@
 #include "mediapipe/framework/api2/packet.h"
 #include "mediapipe/framework/calculator_framework.h"
 #include "mediapipe/framework/formats/tensor.h"
+#include "mediapipe/framework/inference_diagnostics_service.h"
 #include "mediapipe/framework/mediapipe_profiling.h"
 #include "mediapipe/framework/port/ret_check.h"
 #include "mediapipe/framework/port/status_macros.h"
+#include "tflite/builtin_ops.h"
 #include "tflite/c/c_api_types.h"
 #include "tflite/c/common.h"
 #include "tflite/interpreter_builder.h"
@@ -111,6 +118,39 @@ absl::Status CopyInterpreterTensorIntoCpuOutput(
   return absl::OkStatus();
 }
 
+// Constant-only DEQUANTIZE and DENSIFY nodes unpack FP16 or sparse weights and
+// may be folded away during delegate partitioning. They are not treated as
+// runtime activation compute unless one of their inputs is non-constant.
+bool IsConstantWeightUnpackNode(const Interpreter& interpreter,
+                                const TfLiteNode& node,
+                                const TfLiteRegistration& registration) {
+  if (registration.builtin_code != kTfLiteBuiltinDequantize &&
+      registration.builtin_code != kTfLiteBuiltinDensify) {
+    return false;
+  }
+  if (node.inputs == nullptr || node.inputs->size <= 0) {
+    return false;
+  }
+  bool has_real_input = false;
+  for (int i = 0; i < node.inputs->size; ++i) {
+    const int tensor_index = node.inputs->data[i];
+    if (tensor_index == kTfLiteOptionalTensor) continue;
+    const TfLiteTensor* tensor = interpreter.tensor(tensor_index);
+    if (tensor == nullptr) return false;
+    if (tensor->allocation_type != kTfLiteMmapRo &&
+        tensor->allocation_type != kTfLitePersistentRo) {
+      return false;
+    }
+    has_real_input = true;
+  }
+  return has_real_input;
+}
+
+struct OriginalNodeClassification {
+  int builtin_code = 0;
+  bool executable_compute = true;
+};
+
 }  // namespace
 
 class InferenceInterpreterDelegateRunner : public InferenceRunner {
@@ -120,13 +160,17 @@ class InferenceInterpreterDelegateRunner : public InferenceRunner {
       std::unique_ptr<Interpreter> interpreter, TfLiteDelegatePtr delegate,
       InputOutputTensorNames&& input_output_tensor_names,
       std::unique_ptr<InferenceFeedbackManager> feedback_manager,
-      bool enable_zero_copy_tensor_io)
+      bool enable_zero_copy_tensor_io,
+      std::shared_ptr<InferenceInstanceDiagnosticRecord> diagnostic_record,
+      std::function<int()> get_delegate_errno)
       : model_(std::move(model)),
         delegate_(std::move(delegate)),
         interpreter_(std::move(interpreter)),
         input_output_tensor_names_(std::move(input_output_tensor_names)),
         feedback_manager_(std::move(feedback_manager)),
-        enable_zero_copy_tensor_io_(enable_zero_copy_tensor_io) {}
+        enable_zero_copy_tensor_io_(enable_zero_copy_tensor_io),
+        diagnostic_record_(std::move(diagnostic_record)),
+        get_delegate_errno_(std::move(get_delegate_errno)) {}
 
   absl::StatusOr<std::vector<Tensor>> Run(
       CalculatorContext* cc, const TensorSpan& tensor_span) override;
@@ -172,8 +216,10 @@ class InferenceInterpreterDelegateRunner : public InferenceRunner {
   }
 
   api2::Packet<TfLiteModelPtr> model_;
+  // Member declaration order enforces teardown: interpreter_ is declared after
+  // delegate_ and idle_storage_, so C++ destroys interpreter_ before freeing
+  // custom allocations or deleting the StatefulNnApiDelegate/XNNPACK delegate.
   TfLiteDelegatePtr delegate_;
-  // Interpreter destruction must precede freeing its registered custom allocations.
   std::unique_ptr<void, decltype(&std::free)> idle_storage_{nullptr, &std::free};
   size_t idle_bytes_ = 0;
   std::vector<int> io_indices_;
@@ -181,6 +227,8 @@ class InferenceInterpreterDelegateRunner : public InferenceRunner {
   InputOutputTensorNames input_output_tensor_names_;
   std::unique_ptr<InferenceFeedbackManager> feedback_manager_;
   bool enable_zero_copy_tensor_io_ = false;
+  std::shared_ptr<InferenceInstanceDiagnosticRecord> diagnostic_record_;
+  std::function<int()> get_delegate_errno_;
 };
 
 absl::StatusOr<std::vector<Tensor>> InferenceInterpreterDelegateRunner::Run(
@@ -309,7 +357,22 @@ absl::StatusOr<std::vector<Tensor>> InferenceInterpreterDelegateRunner::Run(
   // Run inference.
   {
     MEDIAPIPE_PROFILING(CPU_TASK_INVOKE, cc);
-    RET_CHECK_EQ(interpreter_->Invoke(), kTfLiteOk);
+    const TfLiteStatus invoke_status = interpreter_->Invoke();
+    if (invoke_status != kTfLiteOk) {
+      const int delegate_errno =
+          get_delegate_errno_ ? get_delegate_errno_() : 0;
+      const std::string invoke_error = absl::StrCat(
+          "Interpreter::Invoke failed (status=", invoke_status,
+          ", nnapi_errno=", delegate_errno, ")");
+      if (diagnostic_record_ != nullptr) {
+        diagnostic_record_->nnapi_errno = delegate_errno;
+        diagnostic_record_->RecordInvocationFailure(invoke_error);
+      }
+      return absl::InternalError(invoke_error);
+    }
+    if (diagnostic_record_ != nullptr) {
+      diagnostic_record_->RecordInvocationSuccess();
+    }
   }
   if (enable_zero_copy_tensor_io_) {
     ABSL_RETURN_IF_ERROR(RestoreIdleBindings());
@@ -338,11 +401,47 @@ CreateInferenceInterpreterDelegateRunner(
     int interpreter_num_threads,
     const mediapipe::InferenceCalculatorOptions::InputOutputConfig*
         input_output_config,
-    bool enable_zero_copy_tensor_io) {
-  InterpreterBuilder interpreter_builder(*model.Get(), op_resolver.Get());
-  if (delegate) {
-    interpreter_builder.AddDelegate(delegate.get());
+    bool enable_zero_copy_tensor_io,
+    const InferenceRunnerDiagnosticsConfig* diagnostics_config) {
+  std::shared_ptr<InferenceInstanceDiagnosticRecord> diagnostic_record;
+  if (diagnostics_config != nullptr) {
+    diagnostic_record = std::make_shared<InferenceInstanceDiagnosticRecord>();
+    diagnostic_record->node_name = diagnostics_config->node_name;
+    diagnostic_record->model_role =
+        InferModelRoleFromNodeName(diagnostics_config->node_name);
+    if (model.Get() != nullptr && model.Get()->allocation() != nullptr) {
+      diagnostic_record->model_bytes = model.Get()->allocation()->bytes();
+      diagnostic_record->model_sha256 = ComputeSha256Hex(
+          model.Get()->allocation()->base(), diagnostic_record->model_bytes);
+    }
+    diagnostic_record->requested_backend =
+        diagnostics_config->requested_backend;
+    diagnostic_record->selected_driver_name =
+        diagnostics_config->selected_driver_name;
+    diagnostic_record->selected_driver_type =
+        diagnostics_config->selected_driver_type;
+    diagnostic_record->selected_driver_type_name =
+        diagnostics_config->selected_driver_type_name;
+    diagnostic_record->selected_driver_version =
+        diagnostics_config->selected_driver_version;
+    diagnostic_record->selected_driver_feature_level =
+        diagnostics_config->selected_driver_feature_level;
+    diagnostic_record->precision = diagnostics_config->precision;
+    diagnostic_record->disallow_nnapi_cpu =
+        diagnostics_config->disallow_nnapi_cpu;
+    diagnostic_record->require_full_delegation =
+        diagnostics_config->require_full_delegation;
   }
+
+  auto register_record_on_exit = absl::MakeCleanup([&] {
+    if (diagnostics_config != nullptr &&
+        diagnostics_config->collector != nullptr &&
+        diagnostic_record != nullptr) {
+      diagnostics_config->collector->RegisterInstance(diagnostic_record);
+    }
+  });
+
+  InterpreterBuilder interpreter_builder(*model.Get(), op_resolver.Get());
 #if defined(__EMSCRIPTEN__)
   interpreter_builder.SetNumThreads(1);
 #else
@@ -351,7 +450,193 @@ CreateInferenceInterpreterDelegateRunner(
   std::unique_ptr<Interpreter> interpreter;
   RET_CHECK_EQ(interpreter_builder(&interpreter), kTfLiteOk);
   RET_CHECK(interpreter);
-  RET_CHECK_EQ(interpreter->AllocateTensors(), kTfLiteOk);
+
+  // Capture the original pre-delegation execution plan and operator breakdown
+  // before applying any delegate so partition coverage is measured against the
+  // actual parsed graph rather than opaque post-delegate counts alone.
+  const std::vector<int> original_plan = interpreter->execution_plan();
+  absl::flat_hash_map<int, OriginalNodeClassification> original_nodes;
+  original_nodes.reserve(original_plan.size());
+  int original_compute_count = 0;
+  int original_conv2d_count = 0;
+  int original_depthwise_conv2d_count = 0;
+  for (const int node_id : original_plan) {
+    const auto* nr = interpreter->node_and_registration(node_id);
+    RET_CHECK(nr != nullptr);
+    const bool constant_unpack =
+        IsConstantWeightUnpackNode(*interpreter, nr->first, nr->second);
+    OriginalNodeClassification info;
+    info.builtin_code = nr->second.builtin_code;
+    info.executable_compute = !constant_unpack;
+    if (info.executable_compute) ++original_compute_count;
+    if (info.builtin_code == kTfLiteBuiltinConv2d) ++original_conv2d_count;
+    if (info.builtin_code == kTfLiteBuiltinDepthwiseConv2d) {
+      ++original_depthwise_conv2d_count;
+    }
+    original_nodes.emplace(node_id, info);
+  }
+  if (diagnostic_record != nullptr) {
+    diagnostic_record->original_node_count =
+        static_cast<int>(original_plan.size());
+    diagnostic_record->original_compute_node_count = original_compute_count;
+    diagnostic_record->original_conv2d_count = original_conv2d_count;
+    diagnostic_record->original_depthwise_conv2d_count =
+        original_depthwise_conv2d_count;
+  }
+
+  if (delegate != nullptr) {
+    const TfLiteStatus delegate_status =
+        interpreter->ModifyGraphWithDelegate(delegate.get());
+    const int delegate_errno =
+        (diagnostics_config != nullptr &&
+         diagnostics_config->get_delegate_errno)
+            ? diagnostics_config->get_delegate_errno()
+            : 0;
+    if (diagnostic_record != nullptr) {
+      diagnostic_record->nnapi_errno = delegate_errno;
+    }
+    if (delegate_status != kTfLiteOk) {
+      const std::string err = absl::StrCat(
+          "ModifyGraphWithDelegate failed for role=",
+          diagnostic_record ? diagnostic_record->model_role : "unknown",
+          " backend=",
+          diagnostic_record ? diagnostic_record->requested_backend : "unknown",
+          " driver=",
+          diagnostic_record ? diagnostic_record->selected_driver_name
+                            : "unknown",
+          " status=", delegate_status, " nnapi_errno=", delegate_errno);
+      if (diagnostic_record != nullptr) diagnostic_record->SetLastError(err);
+      return absl::InternalError(err);
+    }
+  }
+
+  const TfLiteStatus alloc_status = interpreter->AllocateTensors();
+  const int post_alloc_errno =
+      (diagnostics_config != nullptr && diagnostics_config->get_delegate_errno)
+          ? diagnostics_config->get_delegate_errno()
+          : 0;
+  if (diagnostic_record != nullptr) {
+    diagnostic_record->nnapi_errno = post_alloc_errno;
+  }
+  if (alloc_status != kTfLiteOk) {
+    const std::string err = absl::StrCat(
+        "Interpreter::AllocateTensors failed (status=", alloc_status,
+        ", nnapi_errno=", post_alloc_errno, ")");
+    if (diagnostic_record != nullptr) diagnostic_record->SetLastError(err);
+    return absl::InternalError(err);
+  }
+
+  // Inspect post-allocation execution plan: count only delegate nodes owned by
+  // THIS specific TfLiteDelegate* instance (never arbitrary delegate nodes).
+  const std::vector<int> post_plan = interpreter->execution_plan();
+  absl::flat_hash_set<int> remaining_original_nodes;
+  int delegate_partition_count = 0;
+  int other_delegate_partition_count = 0;
+  int residual_cpu_node_count = 0;
+  int residual_cpu_compute_node_count = 0;
+  for (const int node_id : post_plan) {
+    const auto* nr = interpreter->node_and_registration(node_id);
+    RET_CHECK(nr != nullptr);
+    if (delegate != nullptr && nr->first.delegate == delegate.get()) {
+      ++delegate_partition_count;
+    } else if (nr->first.delegate != nullptr) {
+      ++other_delegate_partition_count;
+    } else {
+      ++residual_cpu_node_count;
+      if (!IsConstantWeightUnpackNode(*interpreter, nr->first, nr->second)) {
+        ++residual_cpu_compute_node_count;
+      }
+      remaining_original_nodes.insert(node_id);
+    }
+  }
+
+  int delegated_node_count = 0;
+  int delegated_compute_node_count = 0;
+  int delegated_conv2d_count = 0;
+  int delegated_depthwise_conv2d_count = 0;
+  if (delegate != nullptr && delegate_partition_count > 0 &&
+      other_delegate_partition_count == 0) {
+    for (const int orig_id : original_plan) {
+      if (remaining_original_nodes.contains(orig_id)) continue;
+      ++delegated_node_count;
+      const auto it = original_nodes.find(orig_id);
+      if (it != original_nodes.end()) {
+        if (it->second.executable_compute) ++delegated_compute_node_count;
+        if (it->second.builtin_code == kTfLiteBuiltinConv2d) {
+          ++delegated_conv2d_count;
+        }
+        if (it->second.builtin_code == kTfLiteBuiltinDepthwiseConv2d) {
+          ++delegated_depthwise_conv2d_count;
+        }
+      }
+    }
+  }
+
+  const bool full_delegation_satisfied =
+      delegate != nullptr && delegate_partition_count > 0 &&
+      other_delegate_partition_count == 0 &&
+      residual_cpu_compute_node_count == 0 && original_compute_count > 0 &&
+      delegated_compute_node_count == original_compute_count;
+
+  if (diagnostic_record != nullptr) {
+    diagnostic_record->delegate_partition_count = delegate_partition_count;
+    diagnostic_record->other_delegate_partition_count =
+        other_delegate_partition_count;
+    diagnostic_record->delegated_node_count = delegated_node_count;
+    diagnostic_record->delegated_compute_node_count =
+        delegated_compute_node_count;
+    diagnostic_record->delegated_conv2d_count = delegated_conv2d_count;
+    diagnostic_record->delegated_depthwise_conv2d_count =
+        delegated_depthwise_conv2d_count;
+    diagnostic_record->residual_cpu_node_count = residual_cpu_node_count;
+    diagnostic_record->residual_cpu_compute_node_count =
+        residual_cpu_compute_node_count;
+    diagnostic_record->full_delegation_satisfied = full_delegation_satisfied;
+
+    ABSL_LOG(INFO) << "MediaPipeInferenceDiagnostics role="
+                   << diagnostic_record->model_role
+                   << " backend=" << diagnostic_record->requested_backend
+                   << " driver=" << diagnostic_record->selected_driver_name
+                   << "(" << diagnostic_record->selected_driver_type_name << ")"
+                   << " precision=" << diagnostic_record->precision
+                   << " partitions=" << delegate_partition_count
+                   << " delegated=" << delegated_node_count << "/"
+                   << original_plan.size()
+                   << " compute=" << delegated_compute_node_count << "/"
+                   << original_compute_count
+                   << " conv2d=" << delegated_conv2d_count << "/"
+                   << original_conv2d_count << " depthwiseConv2d="
+                   << delegated_depthwise_conv2d_count << "/"
+                   << original_depthwise_conv2d_count
+                   << " residualCpu=" << residual_cpu_node_count
+                   << " residualCompute=" << residual_cpu_compute_node_count
+                   << " nnapiErrno=" << diagnostic_record->nnapi_errno;
+
+    if (diagnostics_config->require_full_delegation &&
+        !full_delegation_satisfied) {
+      const std::string gate_error = absl::StrCat(
+          "Strict full-delegation gate rejected ",
+          diagnostic_record->requested_backend,
+          " setup for role=", diagnostic_record->model_role,
+          " driver=", diagnostic_record->selected_driver_name, "(",
+          diagnostic_record->selected_driver_type_name, ")",
+          " precision=", diagnostic_record->precision,
+          " partitions=", delegate_partition_count,
+          " other_partitions=", other_delegate_partition_count,
+          " delegated_nodes=", delegated_node_count, "/", original_plan.size(),
+          " delegated_compute=", delegated_compute_node_count, "/",
+          original_compute_count, " delegated_conv2d=", delegated_conv2d_count,
+          "/", original_conv2d_count,
+          " delegated_depthwise_conv2d=", delegated_depthwise_conv2d_count, "/",
+          original_depthwise_conv2d_count,
+          " residual_cpu_nodes=", residual_cpu_node_count,
+          " residual_cpu_compute_nodes=", residual_cpu_compute_node_count,
+          " nnapi_errno=", diagnostic_record->nnapi_errno);
+      diagnostic_record->SetLastError(gate_error);
+      return absl::FailedPreconditionError(gate_error);
+    }
+  }
+
   ABSL_ASSIGN_OR_RETURN(
       auto input_output_tensor_names,
       InferenceIoMapper::GetInputOutputTensorNamesFromInterpreter(
@@ -366,11 +651,19 @@ CreateInferenceInterpreterDelegateRunner(
   if (enable_zero_copy_tensor_io) {
     ABSL_RETURN_IF_ERROR(VerifyModelTensorsForCustomAllocation(*interpreter));
   }
+  std::function<int()> get_delegate_errno;
+  if (diagnostics_config != nullptr) {
+    get_delegate_errno = diagnostics_config->get_delegate_errno;
+  }
   auto runner = std::make_unique<InferenceInterpreterDelegateRunner>(
       std::move(model), std::move(interpreter), std::move(delegate),
       std::move(input_output_tensor_names),
-      std::move(inference_feedback_manager), enable_zero_copy_tensor_io);
+      std::move(inference_feedback_manager), enable_zero_copy_tensor_io,
+      diagnostic_record, std::move(get_delegate_errno));
   ABSL_RETURN_IF_ERROR(runner->InitializeZeroCopyStorage());
+  if (diagnostic_record != nullptr) {
+    diagnostic_record->setup_succeeded = true;
+  }
   return runner;
 }
 

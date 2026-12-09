@@ -152,6 +152,18 @@ public final class BaseOptionsUtils {
                         accelerationBuilder,
                         (BaseOptions.DelegateOptions.LiteRtOptions) delegateOptions));
         break;
+      case NNAPI:
+        accelerationBuilder.setNnapi(
+            InferenceCalculatorProto.InferenceCalculatorOptions.Delegate.Nnapi
+                .getDefaultInstance());
+        options
+            .delegateOptions()
+            .ifPresent(
+                delegateOptions ->
+                    setDelegateOptions(
+                        accelerationBuilder,
+                        (BaseOptions.DelegateOptions.NnapiOptions) delegateOptions));
+        break;
     }
 
     return BaseOptionsProto.BaseOptions.newBuilder()
@@ -289,6 +301,20 @@ public final class BaseOptionsUtils {
     options.serializedModelDir().ifPresent(gpuBuilder::setSerializedModelDir);
     options.modelToken().ifPresent(gpuBuilder::setModelToken);
     accelerationBuilder.setGpu(gpuBuilder.build());
+  }
+
+  private static void setDelegateOptions(
+      AccelerationProto.Acceleration.Builder accelerationBuilder,
+      BaseOptions.DelegateOptions.NnapiOptions options) {
+    InferenceCalculatorProto.InferenceCalculatorOptions.Delegate.Nnapi.Builder nnapiBuilder =
+        InferenceCalculatorProto.InferenceCalculatorOptions.Delegate.Nnapi.newBuilder()
+            .setAcceleratorName(options.acceleratorName())
+            .setAllowFp16(options.allowFp16())
+            .setDisallowNnapiCpu(options.disallowNnapiCpu())
+            .setRequireFullDelegation(options.requireFullDelegation());
+    options.cacheDir().ifPresent(nnapiBuilder::setCacheDir);
+    options.modelToken().ifPresent(nnapiBuilder::setModelToken);
+    accelerationBuilder.setNnapi(nnapiBuilder.build());
   }
 
   public static ExternalFile createExternalFileFromBuffer(ByteBuffer modelBuffer) {

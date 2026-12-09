@@ -33,6 +33,7 @@
 #include "mediapipe/calculators/tensor/tensor_span.h"
 #include "mediapipe/framework/calculator_framework.h"
 #include "mediapipe/framework/formats/tensor.h"
+#include "mediapipe/framework/inference_diagnostics_service.h"
 #include "mediapipe/framework/port/ret_check.h"
 #include "mediapipe/framework/port/status_macros.h"
 #include "tflite/delegates/xnnpack/xnnpack_delegate.h"
@@ -91,6 +92,8 @@ absl::Status InferenceCalculatorXnnpackImpl::UpdateContract(
   RET_CHECK(!options.model_path().empty() ^ kSideInModel(cc).IsConnected())
       << "Either model as side packet or model path in options is required.";
 
+  cc->UseService(kInferenceDiagnosticsService).Optional();
+
   return absl::OkStatus();
 }
 
@@ -122,11 +125,22 @@ InferenceCalculatorXnnpackImpl::CreateInferenceRunner(CalculatorContext* cc) {
       cc->Options<mediapipe::InferenceCalculatorOptions>();
   const int interpreter_num_threads = calculator_opts.cpu_num_thread();
   ABSL_ASSIGN_OR_RETURN(TfLiteDelegatePtr delegate, CreateDelegate(cc));
+  InferenceRunnerDiagnosticsConfig diagnostics_config;
+  diagnostics_config.node_name = cc->NodeName();
+  diagnostics_config.requested_backend = "XNNPACK";
+  diagnostics_config.selected_driver_name = "xnnpack-cpu";
+  diagnostics_config.selected_driver_type_name = "HOST_CPU";
+  diagnostics_config.precision = "fp32";
+  if (cc->Service(kInferenceDiagnosticsService).IsAvailable()) {
+    diagnostics_config.collector =
+        &cc->Service(kInferenceDiagnosticsService).GetObject();
+  }
   return CreateInferenceInterpreterDelegateRunner(
       std::move(model_packet), std::move(explicit_resolver),
       std::move(delegate), interpreter_num_threads,
       &calculator_opts.input_output_config(),
-      calculator_opts.delegate().xnnpack().enable_zero_copy_tensor_io());
+      calculator_opts.delegate().xnnpack().enable_zero_copy_tensor_io(),
+      &diagnostics_config);
 }
 
 absl::StatusOr<TfLiteDelegatePtr>

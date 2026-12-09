@@ -1976,6 +1976,24 @@ cc_library(
     ],
 )
 
+cc_library(
+    name = "inference_diagnostics_service",
+    srcs = ["inference_diagnostics_service.cc"],
+    hdrs = ["inference_diagnostics_service.h"],
+    linkopts = select({
+        "//mediapipe:android": ["-ldl"],
+        "//conditions:default": [],
+    }),
+    visibility = ["//visibility:public"],
+    deps = [
+        ":graph_service",
+        "@com_google_absl//absl/base:core_headers",
+        "@com_google_absl//absl/strings",
+        "@com_google_absl//absl/strings:str_format",
+        "@com_google_absl//absl/synchronization",
+    ],
+)
+
 cc_test(
     name = "tensor_buffer_pool_test",
     srcs = ["tensor_buffer_pool_test.cc"],

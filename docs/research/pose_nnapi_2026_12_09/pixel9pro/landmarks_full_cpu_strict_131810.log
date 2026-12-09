@@ -1,0 +1,40 @@
+INFO: STARTING!
+INFO: Log parameter values verbosely: [0]
+INFO: Min num runs: [20]
+INFO: Min runs duration (seconds): [0]
+INFO: Max runs duration (seconds): [30]
+INFO: Num threads: [1]
+INFO: Min warmup runs: [2]
+INFO: Min warmup runs duration (seconds): [0]
+INFO: Graph: [/data/local/tmp/formfocus_pose_nnapi/models/landmarks_full.tflite]
+INFO: Signature to run: []
+INFO: Input layers: [input_1]
+INFO: Input shapes: [1,256,256,3]
+INFO: Input value files: [input_1:/data/local/tmp/formfocus_pose_nnapi/models/landmarks_image.raw]
+INFO: Require full delegation: [0]
+INFO: Enable op profiling: [1]
+INFO: Op profiling output mode.: [csv]
+INFO: Op profiling output file.: [/data/local/tmp/formfocus_pose_nnapi/landmarks_full_cpu_strict_131810.profile]
+INFO: Print pre-invoke interpreter state: [0]
+INFO: File path to export outputs layer to: [/data/local/tmp/formfocus_pose_nnapi/landmarks_full_cpu_strict_131810.raw]
+INFO: #threads used for CPU inference: [1]
+INFO: Use gpu: [0]
+INFO: Use NNAPI: [0]
+INFO: Use xnnpack: [1]
+INFO: Loaded model /data/local/tmp/formfocus_pose_nnapi/models/landmarks_full.tflite
+INFO: Initialized TensorFlow Lite runtime.
+INFO: Created TensorFlow Lite XNNPACK delegate for CPU.
+INFO: XNNPACK delegate created.
+VERBOSE: Replacing 332 out of 332 node(s) with delegate (TfLiteXNNPackDelegate) node, yielding 1 partitions for subgraph 0.
+INFO: Explicitly applied XNNPACK delegate, and the model graph will be completely executed by the delegate.
+INFO: The input model file size (MB): 6.43887
+INFO: Initialized session in 114.973ms.
+INFO: Running benchmark for at least 2 iterations and at least 0 seconds but terminate if exceeding 30 seconds.
+INFO: count=2 first=44699 curr=31077 min=31077 max=44699 avg=37888 std=6811 p5=31077 median=44699 p95=44699
+
+INFO: Running benchmark for at least 20 iterations and at least 0 seconds but terminate if exceeding 30 seconds.
+INFO: count=20 first=19534 curr=15565 min=15565 max=20352 avg=16658.4 std=1198 p5=15665 median=16339 p95=20352
+
+INFO: Inference timings in us: Init: 114973, First inference: 44699, Warmup (avg): 37888, Inference (avg): 16658.4
+INFO: Note: as the benchmark tool itself affects memory footprint, the following is only APPROXIMATE to the actual memory footprint of the model at runtime. Take the information at your discretion.
+INFO: Memory footprint delta from the start of the tool (MB): init=45.9102 overall=48.3594

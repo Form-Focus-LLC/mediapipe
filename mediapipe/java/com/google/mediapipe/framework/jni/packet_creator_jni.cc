@@ -43,6 +43,7 @@
 #include "mediapipe/framework/formats/tensor.h"
 #include "mediapipe/framework/formats/time_series_header.pb.h"
 #include "mediapipe/framework/formats/video_stream_header.h"
+#include "mediapipe/framework/inference_diagnostics_service.h"
 #include "mediapipe/framework/packet.h"
 #include "mediapipe/framework/port/core_proto_inc.h"
 #include "mediapipe/framework/port/logging.h"
@@ -1342,4 +1343,27 @@ JNIEXPORT jlong JNICALL PACKET_CREATOR_METHOD(nativeCreateCameraIntrinsics)(
   mediapipe::Packet packet =
       mediapipe::MakePacket<CameraIntrinsics>(fx, fy, cx, cy, width, height);
   return CreatePacketWithContext(context, packet);
+}
+
+JNIEXPORT jstring JNICALL PACKET_CREATOR_METHOD(nativeGetNnapiDevicesJson)(
+    JNIEnv* env, jclass) {
+  const std::string json = mediapipe::SerializeNnapiDevicesJson();
+  return env->NewStringUTF(json.c_str());
+}
+
+JNIEXPORT jstring JNICALL
+PACKET_CREATOR_METHOD(nativeGetInferenceDiagnosticsJson)(JNIEnv* env, jobject,
+                                                         jlong context) {
+  if (context == 0) {
+    return env->NewStringUTF("{\"instances\":[],\"error\":\"graph_closed\"}");
+  }
+  const auto* mediapipe_graph =
+      reinterpret_cast<const mediapipe::android::Graph*>(context);
+  const auto* collector = mediapipe_graph->GetInferenceDiagnostics();
+  if (collector == nullptr) {
+    return env->NewStringUTF(
+        "{\"instances\":[],\"error\":\"collector_missing\"}");
+  }
+  const std::string json = collector->SerializeToJson();
+  return env->NewStringUTF(json.c_str());
 }

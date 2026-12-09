@@ -1,0 +1,22 @@
+{
+  "litert_version": "2.1.6",
+  "mediapipe_revision": "a3fd14f1d3e7aa15b40e45dbd0eefbe1d5c084d4",
+  "ndk": "28.2.13676358",
+  "bazel": "7.7.0",
+  "initial_binary_sha256": "29ed3ccb2f200370cbcfeea891d01d4261cf43d09dec50525e643027e4747faf",
+  "fixed_binary_sha256": "c7916feb671dfd6ce072ddcdea6ca815b84e01660e46387af207bc7bffab8ce0",
+  "initial_binary_bytes": 8050488,
+  "fixed_binary_bytes": 19521768,
+  "source_copy": "/tmp/pose-nnapi-investigation/litert-benchmark-copy",
+  "patches": [
+    "benchmark_only_omit_ynnpack.patch",
+    "nnapi_refresh_tensor_after_growth.patch"
+  ],
+  "build_command": "ANDROID_HOME=/home/michaeljohnson/Android/Sdk ANDROID_NDK_HOME=/home/michaeljohnson/Android/Sdk/ndk/28.2.13676358 /home/michaeljohnson/.local/bin/bazel build -c opt --config=android_arm64 --strip=never --define=tflite_keep_symbols=true --jobs=4 --spawn_strategy=local --repo_env=HERMETIC_PYTHON_VERSION=3.12 --override_repository=litert=/tmp/pose-nnapi-investigation/litert-benchmark-copy @litert//tflite/tools/benchmark:benchmark_model",
+  "notes": [
+    "The source copy starts from the workspace-patched LiteRT external repository. No model was altered.",
+    "The initial binary uses only the YNNPACK provider omission and strips symbols. The fixed binary also applies the tensor-pointer patch and retains symbols.",
+    "YNNPACK is a separate unused benchmark provider; the normal XNNPACK CPU delegate remains available.",
+    "The benchmark includes GPU libraries, but use_gpu=false was supplied for every recorded run."
+  ]
+}

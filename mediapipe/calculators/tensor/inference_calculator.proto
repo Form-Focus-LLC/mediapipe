@@ -168,6 +168,16 @@ message InferenceCalculatorOptions {
       // The name of an accelerator to be used for NNAPI delegate, e.g.
       // "google-edgetpu". When not specified, it will be selected by NNAPI.
       optional string accelerator_name = 3;
+      // Explicit permission for NNAPI to execute FP32 operations with FP16
+      // precision.
+      optional bool allow_fp16 = 4 [default = true];
+      // Disallows NNAPI's reference CPU device so explicit accelerator runs
+      // cannot delegate to nnapi-reference.
+      optional bool disallow_nnapi_cpu = 5 [default = true];
+      // Requires all executable compute operations (after constant folding) to
+      // execute inside this NNAPI delegate instance; rejects zero or partial
+      // delegation instead of silently falling back to CPU kernels.
+      optional bool require_full_delegation = 6 [default = false];
     }
     message Xnnpack {
       reserved 3;

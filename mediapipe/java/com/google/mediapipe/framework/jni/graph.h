@@ -39,6 +39,7 @@
 #include "mediapipe/framework/calculator_framework.h"
 
 namespace mediapipe {
+class InferenceDiagnosticsCollector;
 class MemoryManager;
 namespace android {
 
@@ -129,6 +130,7 @@ class Graph {
   int64_t WrapPacketIntoContext(const Packet& packet);
   // Immutable service lookup after task startup; caller must hold the graph's live ownership.
   mediapipe::MemoryManager* GetMemoryManager() const;
+  mediapipe::InferenceDiagnosticsCollector* GetInferenceDiagnostics() const;
 #if !MEDIAPIPE_DISABLE_GPU
   // Gets the shared mediapipe::GpuResources. Only valid once the graph is
   // running.

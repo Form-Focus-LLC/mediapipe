@@ -33,6 +33,7 @@
 #include "absl/synchronization/mutex.h"
 #include "mediapipe/framework/calculator_framework.h"
 #include "mediapipe/framework/graph_service.h"
+#include "mediapipe/framework/inference_diagnostics_service.h"
 #include "mediapipe/framework/memory_manager.h"
 #include "mediapipe/framework/memory_manager_service.h"
 #include "mediapipe/framework/port/logging.h"
@@ -140,6 +141,8 @@ class CallbackHandler {
 Graph::Graph()
     : executor_stack_size_increased_(false), global_java_packet_cls_(nullptr) {
   SetServiceObject(kMemoryManagerService, std::make_shared<MemoryManager>());
+  SetServiceObject(kInferenceDiagnosticsService,
+                   std::make_shared<InferenceDiagnosticsCollector>());
 }
 
 Graph::~Graph() {
@@ -177,6 +180,14 @@ mediapipe::MemoryManager* Graph::GetMemoryManager() const {
   auto found = service_packets_.find(&kMemoryManagerService);
   if (found == service_packets_.end()) return nullptr;
   return found->second.Get<std::shared_ptr<MemoryManager>>().get();
+}
+
+mediapipe::InferenceDiagnosticsCollector* Graph::GetInferenceDiagnostics()
+    const {
+  auto found = service_packets_.find(&kInferenceDiagnosticsService);
+  if (found == service_packets_.end()) return nullptr;
+  return found->second.Get<std::shared_ptr<InferenceDiagnosticsCollector>>()
+      .get();
 }
 
 // static

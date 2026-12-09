@@ -1,0 +1,36 @@
+INFO: STARTING!
+INFO: Log parameter values verbosely: [0]
+INFO: Min num runs: [1]
+INFO: Min runs duration (seconds): [0]
+INFO: Max runs duration (seconds): [30]
+INFO: Num threads: [1]
+INFO: Min warmup runs: [2]
+INFO: Min warmup runs duration (seconds): [0]
+INFO: Graph: [/data/local/tmp/formfocus_pose_nnapi/models/landmarks_heavy.tflite]
+INFO: Signature to run: []
+INFO: Input layers: [input_1]
+INFO: Input shapes: [1,256,256,3]
+INFO: Input value files: [input_1:/data/local/tmp/formfocus_pose_nnapi/models/landmarks_image.raw]
+INFO: Require full delegation: [1]
+INFO: Enable op profiling: [1]
+INFO: Op profiling output mode.: [csv]
+INFO: Op profiling output file.: [/data/local/tmp/formfocus_pose_nnapi/landmarks_heavy_nnapi_fp32_strict_132126.profile]
+INFO: Print pre-invoke interpreter state: [0]
+INFO: File path to export outputs layer to: [/data/local/tmp/formfocus_pose_nnapi/landmarks_heavy_nnapi_fp32_strict_132126.raw]
+INFO: #threads used for CPU inference: [1]
+INFO: Use gpu: [0]
+INFO: Use NNAPI: [1]
+INFO: NNAPI execution preference: [sustained_speed]
+INFO: NNAPI accelerator name: [google-edgetpu]
+INFO: NNAPI accelerators available: [google-edgetpu,nnapi-reference]
+INFO: Disable NNAPI cpu: [1]
+INFO: Allow fp16 in NNAPI: [0]
+INFO: Use burst mode in NNAPI: [0]
+INFO: Use xnnpack: [0]
+INFO: Loaded model /data/local/tmp/formfocus_pose_nnapi/models/landmarks_heavy.tflite
+INFO: Initialized TensorFlow Lite runtime.
+INFO: Created TensorFlow Lite delegate for NNAPI.
+INFO: NNAPI delegate created.
+WARNING: NNAPI SL driver did not implement SL_ANeuralNetworksDiagnostic_registerCallbacks!
+ERROR: Disallowed CPU fallback detected.
+ERROR: Benchmarking failed.

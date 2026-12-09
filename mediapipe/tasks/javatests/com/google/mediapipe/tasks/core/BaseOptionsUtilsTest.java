@@ -180,4 +180,47 @@ public class BaseOptionsUtilsTest {
     assertThat(acceleration.getLitert().getGpu().getCacheOptions().getSerializationDir())
         .isEqualTo(CACHED_KERNEL_PATH);
   }
+
+  @Test
+  public void nnapiOptionsSerializeToAccelerationNnapiAndValidateDelegateMatch() {
+    BaseOptions options =
+        BaseOptions.builder()
+            .setModelAssetPath(MODEL_ASSET_PATH)
+            .setDelegate(Delegate.NNAPI)
+            .setDelegateOptions(
+                BaseOptions.DelegateOptions.NnapiOptions.builder()
+                    .setAcceleratorName("google-edgetpu")
+                    .setAllowFp16(true)
+                    .build())
+            .build();
+    AccelerationProto.Acceleration acceleration =
+        BaseOptionsUtils.convertBaseOptionsToProto(options).getAcceleration();
+    assertThat(acceleration.hasNnapi()).isTrue();
+    assertThat(acceleration.hasLitert()).isFalse();
+    assertThat(acceleration.hasTflite()).isFalse();
+    assertThat(acceleration.getNnapi().getAcceleratorName()).isEqualTo("google-edgetpu");
+    assertThat(acceleration.getNnapi().getAllowFp16()).isTrue();
+    assertThat(acceleration.getNnapi().getDisallowNnapiCpu()).isTrue();
+    assertThat(acceleration.getNnapi().getRequireFullDelegation()).isTrue();
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            BaseOptions.DelegateOptions.NnapiOptions.builder()
+                .setAcceleratorName("   ")
+                .setAllowFp16(false)
+                .build());
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            BaseOptions.builder()
+                .setModelAssetPath(MODEL_ASSET_PATH)
+                .setDelegate(Delegate.CPU)
+                .setDelegateOptions(
+                    BaseOptions.DelegateOptions.NnapiOptions.builder()
+                        .setAcceleratorName("google-edgetpu")
+                        .setAllowFp16(false)
+                        .build())
+                .build());
+  }
 }

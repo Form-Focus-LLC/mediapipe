@@ -59,6 +59,13 @@ JNIEXPORT jboolean JNICALL PACKET_CREATOR_METHOD(nativeWriteFlatPoseResult)(
     jlong auxiliary_landmarks, jlong pose_rects, jboolean pose_detector_ran,
     jfloatArray out);
 
+JNIEXPORT jstring JNICALL PACKET_CREATOR_METHOD(nativeGetNnapiDevicesJson)(
+    JNIEnv* env, jclass clazz);
+JNIEXPORT jstring JNICALL
+PACKET_CREATOR_METHOD(nativeGetInferenceDiagnosticsJson)(JNIEnv* env,
+                                                         jobject thiz,
+                                                         jlong context);
+
 JNIEXPORT jlong JNICALL PACKET_CREATOR_METHOD(nativeCreateReferencePacket)(
     JNIEnv* env, jobject thiz, jlong context, jlong packet);
 

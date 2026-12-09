@@ -1,0 +1,10 @@
+--- a/tflite/tools/delegates/BUILD
++++ b/tflite/tools/delegates/BUILD
+@@ -57,7 +57,6 @@
+         ":gpu_delegate_provider",
+         ":hexagon_delegate_provider",
+         ":nnapi_delegate_provider",
+-        ":ynnpack_delegate_provider",
+         "//tflite/tools/delegates/experimental/stable_delegate:delegate_provider",
+     ],
+     alwayslink = 1,

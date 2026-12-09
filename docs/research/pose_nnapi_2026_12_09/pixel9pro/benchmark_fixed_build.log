@@ -1,0 +1,14 @@
+Computing main repo mapping: 
+Loading: 
+Loading: 0 packages loaded
+Analyzing: target @@litert//tflite/tools/benchmark:benchmark_model (0 packages loaded, 0 targets configured)
+Analyzing: target @@litert//tflite/tools/benchmark:benchmark_model (0 packages loaded, 0 targets configured)
+
+INFO: Analyzed target @@litert//tflite/tools/benchmark:benchmark_model (0 packages loaded, 0 targets configured).
+[1 / 4] Compiling tflite/delegates/nnapi/nnapi_delegate.cc; 1s local
+INFO: Found 1 target...
+Target @@litert//tflite/tools/benchmark:benchmark_model up-to-date:
+  bazel-bin/external/litert/tflite/tools/benchmark/benchmark_model
+INFO: Elapsed time: 2.824s, Critical Path: 2.71s
+INFO: 3 processes: 1 internal, 2 local.
+INFO: Build completed successfully, 3 total actions

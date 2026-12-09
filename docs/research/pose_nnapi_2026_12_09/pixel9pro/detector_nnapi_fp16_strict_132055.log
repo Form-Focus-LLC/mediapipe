@@ -1,0 +1,47 @@
+INFO: STARTING!
+INFO: Log parameter values verbosely: [0]
+INFO: Min num runs: [20]
+INFO: Min runs duration (seconds): [0]
+INFO: Max runs duration (seconds): [30]
+INFO: Num threads: [1]
+INFO: Min warmup runs: [2]
+INFO: Min warmup runs duration (seconds): [0]
+INFO: Graph: [/data/local/tmp/formfocus_pose_nnapi/models/detector.tflite]
+INFO: Signature to run: []
+INFO: Input layers: [input_1]
+INFO: Input shapes: [1,224,224,3]
+INFO: Input value files: [input_1:/data/local/tmp/formfocus_pose_nnapi/models/detector_zero.raw]
+INFO: Require full delegation: [1]
+INFO: Enable op profiling: [1]
+INFO: Op profiling output mode.: [csv]
+INFO: Op profiling output file.: [/data/local/tmp/formfocus_pose_nnapi/detector_nnapi_fp16_strict_132055.profile]
+INFO: Print pre-invoke interpreter state: [0]
+INFO: File path to export outputs layer to: [/data/local/tmp/formfocus_pose_nnapi/detector_nnapi_fp16_strict_132055.raw]
+INFO: #threads used for CPU inference: [1]
+INFO: Use gpu: [0]
+INFO: Use NNAPI: [1]
+INFO: NNAPI execution preference: [sustained_speed]
+INFO: NNAPI accelerator name: [google-edgetpu]
+INFO: NNAPI accelerators available: [google-edgetpu,nnapi-reference]
+INFO: Disable NNAPI cpu: [1]
+INFO: Allow fp16 in NNAPI: [1]
+INFO: Use burst mode in NNAPI: [0]
+INFO: Use xnnpack: [0]
+INFO: Loaded model /data/local/tmp/formfocus_pose_nnapi/models/detector.tflite
+INFO: Initialized TensorFlow Lite runtime.
+INFO: Created TensorFlow Lite delegate for NNAPI.
+INFO: NNAPI delegate created.
+WARNING: NNAPI SL driver did not implement SL_ANeuralNetworksDiagnostic_registerCallbacks!
+VERBOSE: Replacing 291 out of 291 node(s) with delegate (TfLiteNnapiDelegate) node, yielding 1 partitions for subgraph 0.
+INFO: Explicitly applied NNAPI delegate, and the model graph will be completely executed by the delegate.
+INFO: The input model file size (MB): 2.95905
+INFO: Initialized session in 1406.38ms.
+INFO: Running benchmark for at least 2 iterations and at least 0 seconds but terminate if exceeding 30 seconds.
+INFO: count=2 first=17437 curr=1088 min=1088 max=17437 avg=9262.5 std=8174 p5=1088 median=17437 p95=17437
+
+INFO: Running benchmark for at least 20 iterations and at least 0 seconds but terminate if exceeding 30 seconds.
+INFO: count=20 first=1094 curr=1016 min=956 max=1583 avg=1042.4 std=127 p5=969 median=1016 p95=1583
+
+INFO: Inference timings in us: Init: 1406382, First inference: 17437, Warmup (avg): 9262.5, Inference (avg): 1042.4
+INFO: Note: as the benchmark tool itself affects memory footprint, the following is only APPROXIMATE to the actual memory footprint of the model at runtime. Take the information at your discretion.
+INFO: Memory footprint delta from the start of the tool (MB): init=33.4414 overall=35.3242

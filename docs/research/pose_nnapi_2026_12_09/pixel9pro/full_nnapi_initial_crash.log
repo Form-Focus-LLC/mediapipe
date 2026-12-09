@@ -1,0 +1,55 @@
+--------- beginning of crash
+12-09 13:17:40.176  6266  6266 F DEBUG   : *** *** *** *** *** *** *** *** *** *** *** *** *** *** *** ***
+12-09 13:17:40.176  6266  6266 F DEBUG   : Build fingerprint: 'google/caiman/caiman:17/CP3A.261005.005/16271449:user/release-keys'
+12-09 13:17:40.176  6266  6266 F DEBUG   : Kernel Release: '6.1.162-android14-11-g9dd05ae3a1de-ab16261587'
+12-09 13:17:40.176  6266  6266 F DEBUG   : Revision: 'MP1.0'
+12-09 13:17:40.176  6266  6266 F DEBUG   : ABI: 'arm64'
+12-09 13:17:40.176  6266  6266 F DEBUG   : Timestamp: 2026-12-09 13:17:39.953821700-0600
+12-09 13:17:40.176  6266  6266 F DEBUG   : Process uptime: 2s
+12-09 13:17:40.176  6266  6266 F DEBUG   : Executable: /data/local/tmp/formfocus_pose_nnapi/benchmark_model
+12-09 13:17:40.176  6266  6266 F DEBUG   : Cmdline: /data/local/tmp/formfocus_pose_nnapi/benchmark_model --graph=/data/local/tmp/formfocus_pose_nnapi/models/landmarks_full.tflite --input_layer=input_1 --input_layer_shape=1,256,256,3 --input_layer_value_files=input_1:/data/local/tmp/formfocus_pose_nnapi/models/landmarks_zero.raw --num_threads=1 --num_runs=20 --min_secs=0 --max_secs=30 --warmup_runs=2 --warmup_min_secs=0 --use_gpu=false --output_filepath=/data/local/tmp/formfocus_pose_nnapi/landmarks_full_nnapi_fp32_strict_131736.raw --enable_op_profiling=true --op_profiling_output_file=/data/local/tmp/formfocus_pose_nnapi/landmarks_full_nnapi_fp32_strict_131736.profile --op_profiling_output_mode=csv --print_preinvoke_state=false --use_nnapi=true --use_xnnpack=false --nnapi_accelerator_name=google-edgetpu --disable_nnapi_cpu=true --nnapi_allow_fp16=false --nnapi_execution_preference=sustained_speed --nnapi_use_burst_mode=false --require_full_delegation=true
+12-09 13:17:40.176  6266  6266 F DEBUG   : pid: 6260, ppid: 6259, tid: 6260, name: benchmark_model  >>> /data/local/tmp/formfocus_pose_nnapi/benchmark_model <<<
+12-09 13:17:40.176  6266  6266 F DEBUG   : uid: 2000
+12-09 13:17:40.176  6266  6266 F DEBUG   : tagged_addr_ctrl: 0000000000000001 (PR_TAGGED_ADDR_ENABLE)
+12-09 13:17:40.176  6266  6266 F DEBUG   : pac_enabled_keys: 000000000000000f (PR_PAC_APIAKEY, PR_PAC_APIBKEY, PR_PAC_APDAKEY, PR_PAC_APDBKEY)
+12-09 13:17:40.176  6266  6266 F DEBUG   : esr: 0000000092000005 (Data Abort Exception 0x24)
+12-09 13:17:40.176  6266  6266 F DEBUG   : signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x0000000000000000 (read)
+12-09 13:17:40.176  6266  6266 F DEBUG   : Cause: null pointer dereference
+12-09 13:17:40.176  6266  6266 F DEBUG   : 
+12-09 13:17:40.176  6266  6266 F DEBUG   :     x0  0000000000000001  x1  0000000000000000  x2  0000000000000000  x3  0000007fd9262268
+12-09 13:17:40.176  6266  6266 F DEBUG   :     x4  b400007120e5b5c8  x5  0000007fd9262069  x6  6c716e6d1f524e6e  x7  7f7f7f7f7f7f7f7f
+12-09 13:17:40.176  6266  6266 F DEBUG   :     x8  0000000000000002  x9  000000000000c020  x10 0000000000000070  x11 000000000000024d
+12-09 13:17:40.176  6266  6266 F DEBUG   :     x12 0000000000000020  x13 000000722a8e275f  x14 000000000000000a  x15 0000000100000000
+12-09 13:17:40.176  6266  6266 F DEBUG   :     x16 000000722a9c5698  x17 000000722a9ac6c0  x18 000000722cec8000  x19 0000000000000000
+12-09 13:17:40.176  6266  6266 F DEBUG   :     x20 b40000722a8b0ec0  x21 b400007120e5b5a0  x22 0000000000000030  x23 b400007120e5b5c8
+12-09 13:17:40.176  6266  6266 F DEBUG   :     x24 b40000722a8b0ec0  x25 000000561fe0a320  x26 b400007120e5b5c8  x27 0000000000000000
+12-09 13:17:40.176  6266  6266 F DEBUG   :     x28 0000000000000003  x29 b400007020e661d0
+12-09 13:17:40.176  6266  6266 F DEBUG   :     lr  000000561fe0dcfc  sp  0000007fd9262260  pc  000000561fe0dd7c  pst 0000000040001000
+12-09 13:17:40.176  6266  6266 F DEBUG   :     esr 0000000092000005  vg  0000000000000002
+12-09 13:17:40.176  6266  6266 F DEBUG   : 
+12-09 13:17:40.176  6266  6266 F DEBUG   : 16 total frames
+12-09 13:17:40.176  6266  6266 F DEBUG   : backtrace:
+12-09 13:17:40.176  6266  6266 F DEBUG   :   NOTE: Function names and BuildId information is missing for some frames due
+12-09 13:17:40.176  6266  6266 F DEBUG   :   NOTE: to unreadable libraries. For unwinds of apps, only shared libraries
+12-09 13:17:40.176  6266  6266 F DEBUG   :   NOTE: found under the lib/ directory are readable.
+12-09 13:17:40.176  6266  6266 F DEBUG   :   NOTE: On this device, run setenforce 0 to make the libraries readable.
+12-09 13:17:40.176  6266  6266 F DEBUG   :   NOTE: Unreadable libraries:
+12-09 13:17:40.176  6266  6266 F DEBUG   :   NOTE:   /data/local/tmp/formfocus_pose_nnapi/benchmark_model      #00 pc 0000000000579d7c  /data/local/tmp/formfocus_pose_nnapi/benchmark_model
+12-09 13:17:40.176  6266  6266 F DEBUG   :       #01 pc 00000000005763e4  /data/local/tmp/formfocus_pose_nnapi/benchmark_model
+12-09 13:17:40.176  6266  6266 F DEBUG   :       #02 pc 0000000000357704  /data/local/tmp/formfocus_pose_nnapi/benchmark_model
+12-09 13:17:40.176  6266  6266 F DEBUG   :       #03 pc 000000000035292c  /data/local/tmp/formfocus_pose_nnapi/benchmark_model
+12-09 13:17:40.176  6266  6266 F DEBUG   :       #04 pc 000000000035012c  /data/local/tmp/formfocus_pose_nnapi/benchmark_model
+12-09 13:17:40.176  6266  6266 F DEBUG   :       #05 pc 000000000034fa30  /data/local/tmp/formfocus_pose_nnapi/benchmark_model
+12-09 13:17:40.176  6266  6266 F DEBUG   :       #06 pc 0000000000356788  /data/local/tmp/formfocus_pose_nnapi/benchmark_model
+12-09 13:17:40.176  6266  6266 F DEBUG   :       #07 pc 0000000000356134  /data/local/tmp/formfocus_pose_nnapi/benchmark_model
+12-09 13:17:40.176  6266  6266 F DEBUG   :       #08 pc 000000000057b954  /data/local/tmp/formfocus_pose_nnapi/benchmark_model
+12-09 13:17:40.176  6266  6266 F DEBUG   :       #09 pc 000000000057c7e8  /data/local/tmp/formfocus_pose_nnapi/benchmark_model
+12-09 13:17:40.176  6266  6266 F DEBUG   :       #10 pc 0000000000523324  /data/local/tmp/formfocus_pose_nnapi/benchmark_model
+12-09 13:17:40.176  6266  6266 F DEBUG   :       #11 pc 0000000000209c7c  /data/local/tmp/formfocus_pose_nnapi/benchmark_model
+12-09 13:17:40.176  6266  6266 F DEBUG   :       #12 pc 000000000022150c  /data/local/tmp/formfocus_pose_nnapi/benchmark_model
+12-09 13:17:40.176  6266  6266 F DEBUG   :       #13 pc 0000000000221468  /data/local/tmp/formfocus_pose_nnapi/benchmark_model
+12-09 13:17:40.176  6266  6266 F DEBUG   :       #14 pc 00000000001fc64c  /data/local/tmp/formfocus_pose_nnapi/benchmark_model
+12-09 13:17:40.176  6266  6266 F DEBUG   :       #15 pc 000000000007183c  /apex/com.android.runtime/lib64/bionic/libc.so (__libc_init+124) (BuildId: f4fb08a93372e239e4aab3ef1865ae74)
+12-09 13:17:40.176  6266  6266 F DEBUG   : 
+12-09 13:17:40.176  6266  6266 F DEBUG   : Note: To display stack pointer information, use the pbtombstone tool:
+12-09 13:17:40.176  6266  6266 F DEBUG   :         pbtombstone --display-sp tombstone_XX.pb

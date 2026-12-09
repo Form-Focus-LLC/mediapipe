@@ -93,6 +93,7 @@ cc_library(
         "//mediapipe/framework:calculator_profile_cc_proto",
         "//mediapipe/framework:camera_intrinsics",
         "//mediapipe/framework:graph_service",
+        "//mediapipe/framework:inference_diagnostics_service",
         "//mediapipe/framework:memory_manager",
         "//mediapipe/framework:memory_manager_service",
         "//mediapipe/framework:packet",

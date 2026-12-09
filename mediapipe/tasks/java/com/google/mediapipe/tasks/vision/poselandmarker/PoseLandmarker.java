@@ -1669,4 +1669,17 @@ public final class PoseLandmarker extends BaseVisionTaskApi {
     }
     return segmentedMasks;
   }
+
+  /** Enumerates Android NNAPI devices visible to this process as a JSON document. */
+  public static String getNnapiDevicesJson() {
+    return com.google.mediapipe.framework.PacketCreator.getNnapiDevicesJson();
+  }
+
+  /**
+   * Returns per-instance detector and landmark inference diagnostics collected on this {@link
+   * PoseLandmarker}'s native graph as JSON.
+   */
+  public String getInferenceDiagnosticsJson() {
+    return runner.getInferenceDiagnosticsJson();
+  }
 }

@@ -1,0 +1,36 @@
+{
+  "date": "2026-12-09",
+  "device_model": "Pixel 9 Pro",
+  "soc_manufacturer": "Google",
+  "soc_model": "Tensor G4",
+  "android_release": "17",
+  "android_sdk": 37,
+  "build_fingerprint": "google/caiman/caiman:17/CP3A.261005.005/16271449:user/release-keys",
+  "abi": "arm64-v8a",
+  "battery_start": {
+    "level_percent": 78,
+    "temperature_celsius": 26.0,
+    "usb_powered": true
+  },
+  "nnapi_devices": [
+    {
+      "name": "google-edgetpu",
+      "type": 4,
+      "type_name": "ACCELERATOR",
+      "version": "2.0",
+      "feature_level": 1000008
+    },
+    {
+      "name": "nnapi-reference",
+      "type": 2,
+      "type_name": "CPU",
+      "version": "16271449",
+      "feature_level": 1000008
+    }
+  ],
+  "battery_end": {
+    "level_percent": 83,
+    "temperature_celsius": 26.7,
+    "usb_powered": true
+  }
+}
