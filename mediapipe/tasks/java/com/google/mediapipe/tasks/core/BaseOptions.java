@@ -294,6 +294,9 @@ public abstract class BaseOptions {
       /** Borrows aligned MediaPipe tensors through TfLite custom allocation. */
       public abstract boolean enableZeroCopyTensorIo();
 
+      /** Diagnostic A/B control; production defaults to omitting unused output tensors. */
+      public abstract boolean enableOutputTensorPruning();
+
       abstract Optional<String> cacheDir();
 
       abstract Optional<String> modelToken();
@@ -304,7 +307,8 @@ public abstract class BaseOptions {
         return new AutoValue_BaseOptions_DelegateOptions_NnapiOptions.Builder()
             .setDisallowNnapiCpu(true)
             .setRequireFullDelegation(true)
-            .setEnableZeroCopyTensorIo(false);
+            .setEnableZeroCopyTensorIo(false)
+            .setEnableOutputTensorPruning(true);
       }
 
       /** Builder for {@link NnapiOptions}. */
@@ -319,6 +323,8 @@ public abstract class BaseOptions {
         public abstract Builder setRequireFullDelegation(boolean requireFullDelegation);
 
         public abstract Builder setEnableZeroCopyTensorIo(boolean enabled);
+
+        public abstract Builder setEnableOutputTensorPruning(boolean enabled);
 
         public abstract Builder setCacheDir(String cacheDir);
 

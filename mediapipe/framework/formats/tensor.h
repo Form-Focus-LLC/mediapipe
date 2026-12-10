@@ -568,12 +568,17 @@ class Tensor {
   mutable absl::Mutex view_mutex_;
 
   mutable void* cpu_buffer_ = nullptr;
+  // CPU-only tensors lease shape/alignment keyed host backing immediately on
+  // their first CPU view. The lease is independent of an optional GL-context
+  // SSBO lease and therefore also serves NNAPI/TfLite output tensors.
+  std::shared_ptr<TensorBufferPool> cpu_buffer_pool_;
+  mutable std::shared_ptr<TensorBufferPool::Buffer> cpu_pooled_buffer_;
+  mutable bool cpu_buffer_is_pooled_ = false;
 #if MEDIAPIPE_OPENGL_ES_VERSION >= MEDIAPIPE_OPENGL_ES_31
-  // Lease only when an SSBO is requested; CPU-only tensors do not enter the
-  // pool. Once leased, lazily allocated CPU backing shares its lifetime.
+  // The SSBO lease remains context-owned. A prior CPU-only lease is copied
+  // into this backing exactly once when the tensor crosses into OpenGL.
   std::shared_ptr<TensorBufferPool> ssbo_pool_;
   mutable std::shared_ptr<TensorBufferPool::Buffer> pooled_buffer_;
-  mutable bool cpu_buffer_is_pooled_ = false;
 #endif
   absl::Status AllocateCpuBuffer() const;
   void FreeCpuBuffer() const;

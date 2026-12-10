@@ -440,10 +440,17 @@ void Tensor::AllocateOpenGlBuffer() const {
            /*context_id=*/reinterpret_cast<uintptr_t>(gl_context_.get())},
           gl_context_);
       opengl_buffer_ = pooled_buffer_->GetOpenGlBuffer(gl_context_);
-      if (cpu_buffer_ != nullptr && !cpu_buffer_is_pooled_) {
-        if (pooled_buffer_->AdoptCpuBuffer(cpu_buffer_)) {
+      if (cpu_buffer_ != nullptr) {
+        if (cpu_pooled_buffer_ != nullptr) {
+          void* pooled_cpu_buffer = pooled_buffer_->GetCpuBuffer();
+          std::memcpy(pooled_cpu_buffer, cpu_buffer_, bytes());
+          cpu_pooled_buffer_.reset();
+          cpu_buffer_ = pooled_cpu_buffer;
           cpu_buffer_is_pooled_ = true;
-        } else {
+        } else if (!cpu_buffer_is_pooled_ &&
+                   pooled_buffer_->AdoptCpuBuffer(cpu_buffer_)) {
+          cpu_buffer_is_pooled_ = true;
+        } else if (!cpu_buffer_is_pooled_) {
           void* pooled_cpu_buffer = pooled_buffer_->GetCpuBuffer();
           std::memcpy(pooled_cpu_buffer, cpu_buffer_, bytes());
           FreeCpuBuffer();
@@ -483,10 +490,12 @@ void Tensor::Move(Tensor* src) {
   element_type_ = src->element_type();
   src->element_type_ = ElementType::kNone;  // Mark as invalidated.
   cpu_buffer_ = std::exchange(src->cpu_buffer_, nullptr);
+  cpu_buffer_pool_ = std::move(src->cpu_buffer_pool_);
+  cpu_pooled_buffer_ = std::move(src->cpu_pooled_buffer_);
+  cpu_buffer_is_pooled_ = std::exchange(src->cpu_buffer_is_pooled_, false);
 #if MEDIAPIPE_OPENGL_ES_VERSION >= MEDIAPIPE_OPENGL_ES_31
   ssbo_pool_ = std::move(src->ssbo_pool_);
   pooled_buffer_ = std::move(src->pooled_buffer_);
-  cpu_buffer_is_pooled_ = std::exchange(src->cpu_buffer_is_pooled_, false);
 #endif
   ahwb_tracking_key_ = src->ahwb_tracking_key_;
   mtl_resources_ = std::move(src->mtl_resources_);
@@ -519,6 +528,11 @@ Tensor::Tensor(ElementType element_type, const Shape& shape,
       shape_(shape),
       memory_alignment_(memory_alignment),
       mtl_resources_(std::make_unique<MtlResources>()) {
+#if !MEDIAPIPE_METAL_ENABLED
+  if (memory_manager != nullptr && !memory_manager->PreferAhwb()) {
+    cpu_buffer_pool_ = memory_manager->GetTensorBufferPool();
+  }
+#endif
 #if MEDIAPIPE_OPENGL_ES_VERSION >= MEDIAPIPE_OPENGL_ES_31
   if (memory_manager != nullptr && !memory_manager->PreferAhwb()) {
     ssbo_pool_ = memory_manager->GetTensorBufferPool();
@@ -539,6 +553,11 @@ Tensor::Tensor(ElementType element_type, const Shape& shape,
       quantization_parameters_(quantization_parameters),
       memory_alignment_(memory_alignment),
       mtl_resources_(std::make_unique<MtlResources>()) {
+#if !MEDIAPIPE_METAL_ENABLED
+  if (memory_manager != nullptr && !memory_manager->PreferAhwb()) {
+    cpu_buffer_pool_ = memory_manager->GetTensorBufferPool();
+  }
+#endif
 #if MEDIAPIPE_OPENGL_ES_VERSION >= MEDIAPIPE_OPENGL_ES_31
   if (memory_manager != nullptr && !memory_manager->PreferAhwb()) {
     ssbo_pool_ = memory_manager->GetTensorBufferPool();
@@ -859,6 +878,17 @@ absl::Status Tensor::AllocateCpuBuffer() const {
       return absl::OkStatus();
     }
 #endif
+    if (cpu_buffer_pool_ != nullptr) {
+      cpu_pooled_buffer_ = cpu_buffer_pool_->GetCpuBuffer(
+          {/*element_type=*/static_cast<int>(element_type_),
+           /*dimensions=*/{shape_.dims.begin(), shape_.dims.end()},
+           /*byte_size=*/bytes(),
+           /*memory_alignment=*/memory_alignment_,
+           /*context_id=*/0});
+      cpu_buffer_ = cpu_pooled_buffer_->GetCpuBuffer();
+      cpu_buffer_is_pooled_ = true;
+      return absl::OkStatus();
+    }
 #if MEDIAPIPE_METAL_ENABLED
     // AllocateVirtualMemory allocates memory aligned to the size of a virtual
     // memory page which should match common alignment requirements.
@@ -883,13 +913,12 @@ void Tensor::FreeCpuBuffer() const {
   if (cpu_buffer_ == nullptr) {
     return;
   }
-#if MEDIAPIPE_OPENGL_ES_VERSION >= MEDIAPIPE_OPENGL_ES_31
   if (cpu_buffer_is_pooled_) {
     cpu_buffer_ = nullptr;
     cpu_buffer_is_pooled_ = false;
+    cpu_pooled_buffer_.reset();
     return;
   }
-#endif
 #if MEDIAPIPE_METAL_ENABLED
   free(cpu_buffer_);
 #else

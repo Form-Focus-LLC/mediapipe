@@ -58,14 +58,18 @@ using Interpreter = ::tflite::Interpreter;
 using InterpreterBuilder = ::tflite::InterpreterBuilder;
 
 absl::Status VerifyModelTensorsForCustomAllocation(
-    const Interpreter& interpreter) {
+    const Interpreter& interpreter,
+    const absl::flat_hash_set<int>& ignored_output_tensor_indices) {
   absl::flat_hash_set<int> input_tensor_indices_set(
       interpreter.inputs().begin(), interpreter.inputs().end());
   RET_CHECK(input_tensor_indices_set.size() == interpreter.inputs().size())
       << "Custom allocation is not supported for models with duplicate input "
          "tensor indices.";
   absl::flat_hash_set<int> output_tensor_indices_set;
-  for (const int output_tensor_index : interpreter.outputs()) {
+  for (int output_index = 0; output_index < interpreter.outputs().size();
+       ++output_index) {
+    if (ignored_output_tensor_indices.contains(output_index)) continue;
+    const int output_tensor_index = interpreter.outputs()[output_index];
     const auto [_, inserted] =
         output_tensor_indices_set.insert(output_tensor_index);
     RET_CHECK(inserted) << "Custom allocation is not supported for models with "
@@ -253,28 +257,30 @@ absl::StatusOr<std::vector<Tensor>> InferenceInterpreterDelegateRunner::Run(
                interpreter_->inputs().size());
 
   std::vector<int> input_indices_excluding_feedback_tensors;
-  input_indices_excluding_feedback_tensors.reserve(tensor_span.size());
-  for (int i = 0; i < interpreter_->inputs().size(); ++i) {
-    if (feedback_manager_ &&
-        feedback_manager_->IsFeedbackInputTensorAtIndex(i)) {
-      // Feedback tensors are stripped from the InferenceRunner input.
-      continue;
-    }
-    input_indices_excluding_feedback_tensors.push_back(i);
-  }
   std::vector<int> output_indices_excluding_feedback_tensors;
-  output_indices_excluding_feedback_tensors.reserve(
-      interpreter_->outputs().size() - num_feedback_tensors);
-  for (int i = 0; i < interpreter_->outputs().size(); ++i) {
-    if (ignored_output_tensor_indices_.contains(i)) {
-      continue;
+  {
+    input_indices_excluding_feedback_tensors.reserve(tensor_span.size());
+    for (int i = 0; i < interpreter_->inputs().size(); ++i) {
+      if (feedback_manager_ &&
+          feedback_manager_->IsFeedbackInputTensorAtIndex(i)) {
+        // Feedback tensors are stripped from the InferenceRunner input.
+        continue;
+      }
+      input_indices_excluding_feedback_tensors.push_back(i);
     }
-    if (feedback_manager_ &&
-        feedback_manager_->IsFeedbackOutputTensorAtIndex(i)) {
-      // Exclude feedback tensors from InferenceRunner output.
-      continue;
+    output_indices_excluding_feedback_tensors.reserve(
+        interpreter_->outputs().size() - num_feedback_tensors);
+    for (int i = 0; i < interpreter_->outputs().size(); ++i) {
+      if (ignored_output_tensor_indices_.contains(i)) {
+        continue;
+      }
+      if (feedback_manager_ &&
+          feedback_manager_->IsFeedbackOutputTensorAtIndex(i)) {
+        // Exclude feedback tensors from InferenceRunner output.
+        continue;
+      }
+      output_indices_excluding_feedback_tensors.push_back(i);
     }
-    output_indices_excluding_feedback_tensors.push_back(i);
   }
 
   // Input tensor views for TfLite custom allocation. They must outlive the
@@ -284,8 +290,9 @@ absl::StatusOr<std::vector<Tensor>> InferenceInterpreterDelegateRunner::Run(
   std::vector<Tensor> output_tensors;
   std::vector<Tensor::CpuWriteView> output_tensor_views;
   output_tensor_views.reserve(output_indices_excluding_feedback_tensors.size());
-  // Declared after every owning view/container, so cleanup runs before their destructors on
-  // success AND early return. A poisoned interpreter is destroyed while the views still live.
+  // Declared after every owning view/container, so cleanup runs before their
+  // destructors on success AND early return. A poisoned interpreter is
+  // destroyed while the views still live.
   auto detach_borrowed_tensors = absl::MakeCleanup([&] {
     if (enable_zero_copy_tensor_io_ && interpreter_) {
       const auto status = RestoreIdleBindings();
@@ -296,59 +303,71 @@ absl::StatusOr<std::vector<Tensor>> InferenceInterpreterDelegateRunner::Run(
   // If the input tensors have dynamic shape, then the tensors need to be
   // resized and reallocated before we can copy the tensor values.
   bool resized_tensor_shapes = false;
-  for (int i = 0; i < input_indices_excluding_feedback_tensors.size(); ++i) {
-    const int input_tensor_index = input_indices_excluding_feedback_tensors[i];
-    const Tensor& input_tensor = tensor_span[i];
-    if (input_tensor.shape().is_dynamic) {
-      RET_CHECK(!enable_zero_copy_tensor_io_) << "Zero-copy input shape must remain static.";
-      const TfLiteTensor* interpreter_tensor =
-          interpreter_->tensor(interpreter_->inputs()[input_tensor_index]);
-      // TODO: Can avoid copying even these <= 4 values in the future.
-      std::vector<int> interpreter_dims{
-          interpreter_tensor->dims->data,
-          interpreter_tensor->dims->data + interpreter_tensor->dims->size};
-      if (interpreter_dims != input_tensor.shape().dims) {
-        interpreter_->ResizeInputTensorStrict(input_tensor_index,
-                                              input_tensor.shape().dims);
-        resized_tensor_shapes = true;
+  {
+    for (int i = 0; i < input_indices_excluding_feedback_tensors.size(); ++i) {
+      const int input_tensor_index =
+          input_indices_excluding_feedback_tensors[i];
+      const Tensor& input_tensor = tensor_span[i];
+      if (input_tensor.shape().is_dynamic) {
+        RET_CHECK(!enable_zero_copy_tensor_io_)
+            << "Zero-copy input shape must remain static.";
+        const TfLiteTensor* interpreter_tensor =
+            interpreter_->tensor(interpreter_->inputs()[input_tensor_index]);
+        // TODO: Can avoid copying even these <= 4 values in the future.
+        std::vector<int> interpreter_dims{
+            interpreter_tensor->dims->data,
+            interpreter_tensor->dims->data + interpreter_tensor->dims->size};
+        if (interpreter_dims != input_tensor.shape().dims) {
+          interpreter_->ResizeInputTensorStrict(input_tensor_index,
+                                                input_tensor.shape().dims);
+          resized_tensor_shapes = true;
+        }
       }
     }
   }
   // Reallocation is needed for memory sanity.
-  if (resized_tensor_shapes) RET_CHECK_EQ(interpreter_->AllocateTensors(), kTfLiteOk);
+  if (resized_tensor_shapes)
+    RET_CHECK_EQ(interpreter_->AllocateTensors(), kTfLiteOk);
 
-  // TODO: Replace this using the util function in
-  // inference_calculator_utils.
-  for (int i = 0; i < input_indices_excluding_feedback_tensors.size(); ++i) {
-    const int input_tensor_index = input_indices_excluding_feedback_tensors[i];
-    const Tensor& input_tensor = tensor_span[i];
-    // TODO b/329100795 - can TfLite custom allocation work with dynamic
-    // tensors?
-    if (enable_zero_copy_tensor_io_) {
-      ABSL_RETURN_IF_ERROR(TensorDimsAndTypeEqual(
-          input_tensor, *interpreter_->input_tensor(input_tensor_index)));
-      RET_CHECK_EQ(input_tensor.bytes(), interpreter_->input_tensor(input_tensor_index)->bytes)
-          << "Zero-copy input size differs from the model tensor.";
-      auto input_tensor_view = input_tensor.GetCpuReadView();
-      RET_CHECK(IsAlignedWithTFLiteDefaultAlignment(
-          input_tensor_view.buffer<const void>()))
-          << "TfLite custom tensor allocation of input tensors is enabled but "
-             "tensor memory is not aligned to tflite::kDefaultTensorAlignment.";
-      ABSL_RETURN_IF_ERROR(SetTfLiteCustomAllocation(
-          *interpreter_, input_tensor_view.buffer<const void>(),
-          input_tensor.bytes(), interpreter_->inputs()[input_tensor_index]));
-      input_tensor_views.emplace_back(std::move(input_tensor_view));
-      continue;
+  {
+    // TODO: Replace this using the util function in
+    // inference_calculator_utils.
+    for (int i = 0; i < input_indices_excluding_feedback_tensors.size(); ++i) {
+      const int input_tensor_index =
+          input_indices_excluding_feedback_tensors[i];
+      const Tensor& input_tensor = tensor_span[i];
+      // TODO b/329100795 - can TfLite custom allocation work with dynamic
+      // tensors?
+      if (enable_zero_copy_tensor_io_) {
+        ABSL_RETURN_IF_ERROR(TensorDimsAndTypeEqual(
+            input_tensor, *interpreter_->input_tensor(input_tensor_index)));
+        RET_CHECK_EQ(input_tensor.bytes(),
+                     interpreter_->input_tensor(input_tensor_index)->bytes)
+            << "Zero-copy input size differs from the model tensor.";
+        auto input_tensor_view = input_tensor.GetCpuReadView();
+        RET_CHECK(IsAlignedWithTFLiteDefaultAlignment(
+            input_tensor_view.buffer<const void>()))
+            << "TfLite custom tensor allocation of input tensors is enabled but "
+               "tensor memory is not aligned to "
+               "tflite::kDefaultTensorAlignment.";
+        ABSL_RETURN_IF_ERROR(SetTfLiteCustomAllocation(
+            *interpreter_, input_tensor_view.buffer<const void>(),
+            input_tensor.bytes(), interpreter_->inputs()[input_tensor_index]));
+        input_tensor_views.emplace_back(std::move(input_tensor_view));
+        continue;
+      }
+
+      ABSL_RETURN_IF_ERROR(CopyCpuInputIntoInterpreterTensor(
+          input_tensor, *interpreter_, input_tensor_index));
     }
-
-    ABSL_RETURN_IF_ERROR(CopyCpuInputIntoInterpreterTensor(
-        input_tensor, *interpreter_, input_tensor_index));
   }
 
-  ABSL_ASSIGN_OR_RETURN(
-      output_tensors,
-      AllocateOutputTensors(output_indices_excluding_feedback_tensors,
-                            *interpreter_, memory_manager_));
+  {
+    ABSL_ASSIGN_OR_RETURN(
+        output_tensors,
+        AllocateOutputTensors(output_indices_excluding_feedback_tensors,
+                              *interpreter_, memory_manager_));
+  }
 
   if (enable_zero_copy_tensor_io_) {
     for (int i = 0; i < output_indices_excluding_feedback_tensors.size(); ++i) {
@@ -376,9 +395,9 @@ absl::StatusOr<std::vector<Tensor>> InferenceInterpreterDelegateRunner::Run(
     if (invoke_status != kTfLiteOk) {
       const int delegate_errno =
           get_delegate_errno_ ? get_delegate_errno_() : 0;
-      const std::string invoke_error = absl::StrCat(
-          "Interpreter::Invoke failed (status=", invoke_status,
-          ", nnapi_errno=", delegate_errno, ")");
+      const std::string invoke_error =
+          absl::StrCat("Interpreter::Invoke failed (status=", invoke_status,
+                       ", nnapi_errno=", delegate_errno, ")");
       if (diagnostic_record_ != nullptr) {
         diagnostic_record_->nnapi_errno = delegate_errno;
         diagnostic_record_->RecordInvocationFailure(invoke_error);
@@ -457,39 +476,45 @@ CreateInferenceInterpreterDelegateRunner(
     }
   });
 
-  InterpreterBuilder interpreter_builder(*model.Get(), op_resolver.Get());
-#if defined(__EMSCRIPTEN__)
-  interpreter_builder.SetNumThreads(1);
-#else
-  interpreter_builder.SetNumThreads(interpreter_num_threads);
-#endif  // __EMSCRIPTEN__
+
   std::unique_ptr<Interpreter> interpreter;
-  RET_CHECK_EQ(interpreter_builder(&interpreter), kTfLiteOk);
-  RET_CHECK(interpreter);
+  {
+    InterpreterBuilder interpreter_builder(*model.Get(), op_resolver.Get());
+#if defined(__EMSCRIPTEN__)
+    interpreter_builder.SetNumThreads(1);
+#else
+    interpreter_builder.SetNumThreads(interpreter_num_threads);
+#endif  // __EMSCRIPTEN__
+    RET_CHECK_EQ(interpreter_builder(&interpreter), kTfLiteOk);
+    RET_CHECK(interpreter);
+  }
 
   // Capture the original pre-delegation execution plan and operator breakdown
   // before applying any delegate so partition coverage is measured against the
   // actual parsed graph rather than opaque post-delegate counts alone.
-  const std::vector<int> original_plan = interpreter->execution_plan();
+  std::vector<int> original_plan;
   absl::flat_hash_map<int, OriginalNodeClassification> original_nodes;
-  original_nodes.reserve(original_plan.size());
   int original_compute_count = 0;
   int original_conv2d_count = 0;
   int original_depthwise_conv2d_count = 0;
-  for (const int node_id : original_plan) {
-    const auto* nr = interpreter->node_and_registration(node_id);
-    RET_CHECK(nr != nullptr);
-    const bool constant_unpack =
-        IsConstantWeightUnpackNode(*interpreter, nr->first, nr->second);
-    OriginalNodeClassification info;
-    info.builtin_code = nr->second.builtin_code;
-    info.executable_compute = !constant_unpack;
-    if (info.executable_compute) ++original_compute_count;
-    if (info.builtin_code == kTfLiteBuiltinConv2d) ++original_conv2d_count;
-    if (info.builtin_code == kTfLiteBuiltinDepthwiseConv2d) {
-      ++original_depthwise_conv2d_count;
+  {
+    original_plan = interpreter->execution_plan();
+    original_nodes.reserve(original_plan.size());
+    for (const int node_id : original_plan) {
+      const auto* nr = interpreter->node_and_registration(node_id);
+      RET_CHECK(nr != nullptr);
+      const bool constant_unpack =
+          IsConstantWeightUnpackNode(*interpreter, nr->first, nr->second);
+      OriginalNodeClassification info;
+      info.builtin_code = nr->second.builtin_code;
+      info.executable_compute = !constant_unpack;
+      if (info.executable_compute) ++original_compute_count;
+      if (info.builtin_code == kTfLiteBuiltinConv2d) ++original_conv2d_count;
+      if (info.builtin_code == kTfLiteBuiltinDepthwiseConv2d) {
+        ++original_depthwise_conv2d_count;
+      }
+      original_nodes.emplace(node_id, info);
     }
-    original_nodes.emplace(node_id, info);
   }
   if (diagnostic_record != nullptr) {
     diagnostic_record->original_node_count =
@@ -503,11 +528,10 @@ CreateInferenceInterpreterDelegateRunner(
   if (delegate != nullptr) {
     const TfLiteStatus delegate_status =
         interpreter->ModifyGraphWithDelegate(delegate.get());
-    const int delegate_errno =
-        (diagnostics_config != nullptr &&
-         diagnostics_config->get_delegate_errno)
-            ? diagnostics_config->get_delegate_errno()
-            : 0;
+    const int delegate_errno = (diagnostics_config != nullptr &&
+                                diagnostics_config->get_delegate_errno)
+                                   ? diagnostics_config->get_delegate_errno()
+                                   : 0;
     if (diagnostic_record != nullptr) {
       diagnostic_record->nnapi_errno = delegate_errno;
     }
@@ -526,7 +550,10 @@ CreateInferenceInterpreterDelegateRunner(
     }
   }
 
-  const TfLiteStatus alloc_status = interpreter->AllocateTensors();
+  TfLiteStatus alloc_status;
+  {
+    alloc_status = interpreter->AllocateTensors();
+  }
   const int post_alloc_errno =
       (diagnostics_config != nullptr && diagnostics_config->get_delegate_errno)
           ? diagnostics_config->get_delegate_errno()
@@ -544,45 +571,47 @@ CreateInferenceInterpreterDelegateRunner(
 
   // Inspect post-allocation execution plan: count only delegate nodes owned by
   // THIS specific TfLiteDelegate* instance (never arbitrary delegate nodes).
-  const std::vector<int> post_plan = interpreter->execution_plan();
+  std::vector<int> post_plan;
   absl::flat_hash_set<int> remaining_original_nodes;
   int delegate_partition_count = 0;
   int other_delegate_partition_count = 0;
   int residual_cpu_node_count = 0;
   int residual_cpu_compute_node_count = 0;
-  for (const int node_id : post_plan) {
-    const auto* nr = interpreter->node_and_registration(node_id);
-    RET_CHECK(nr != nullptr);
-    if (delegate != nullptr && nr->first.delegate == delegate.get()) {
-      ++delegate_partition_count;
-    } else if (nr->first.delegate != nullptr) {
-      ++other_delegate_partition_count;
-    } else {
-      ++residual_cpu_node_count;
-      if (!IsConstantWeightUnpackNode(*interpreter, nr->first, nr->second)) {
-        ++residual_cpu_compute_node_count;
-      }
-      remaining_original_nodes.insert(node_id);
-    }
-  }
-
   int delegated_node_count = 0;
   int delegated_compute_node_count = 0;
   int delegated_conv2d_count = 0;
   int delegated_depthwise_conv2d_count = 0;
-  if (delegate != nullptr && delegate_partition_count > 0 &&
-      other_delegate_partition_count == 0) {
-    for (const int orig_id : original_plan) {
-      if (remaining_original_nodes.contains(orig_id)) continue;
-      ++delegated_node_count;
-      const auto it = original_nodes.find(orig_id);
-      if (it != original_nodes.end()) {
-        if (it->second.executable_compute) ++delegated_compute_node_count;
-        if (it->second.builtin_code == kTfLiteBuiltinConv2d) {
-          ++delegated_conv2d_count;
+  {
+    post_plan = interpreter->execution_plan();
+    for (const int node_id : post_plan) {
+      const auto* nr = interpreter->node_and_registration(node_id);
+      RET_CHECK(nr != nullptr);
+      if (delegate != nullptr && nr->first.delegate == delegate.get()) {
+        ++delegate_partition_count;
+      } else if (nr->first.delegate != nullptr) {
+        ++other_delegate_partition_count;
+      } else {
+        ++residual_cpu_node_count;
+        if (!IsConstantWeightUnpackNode(*interpreter, nr->first, nr->second)) {
+          ++residual_cpu_compute_node_count;
         }
-        if (it->second.builtin_code == kTfLiteBuiltinDepthwiseConv2d) {
-          ++delegated_depthwise_conv2d_count;
+        remaining_original_nodes.insert(node_id);
+      }
+    }
+    if (delegate != nullptr && delegate_partition_count > 0 &&
+        other_delegate_partition_count == 0) {
+      for (const int orig_id : original_plan) {
+        if (remaining_original_nodes.contains(orig_id)) continue;
+        ++delegated_node_count;
+        const auto it = original_nodes.find(orig_id);
+        if (it != original_nodes.end()) {
+          if (it->second.executable_compute) ++delegated_compute_node_count;
+          if (it->second.builtin_code == kTfLiteBuiltinConv2d) {
+            ++delegated_conv2d_count;
+          }
+          if (it->second.builtin_code == kTfLiteBuiltinDepthwiseConv2d) {
+            ++delegated_depthwise_conv2d_count;
+          }
         }
       }
     }
@@ -621,9 +650,9 @@ CreateInferenceInterpreterDelegateRunner(
                    << " compute=" << delegated_compute_node_count << "/"
                    << original_compute_count
                    << " conv2d=" << delegated_conv2d_count << "/"
-                   << original_conv2d_count << " depthwiseConv2d="
-                   << delegated_depthwise_conv2d_count << "/"
-                   << original_depthwise_conv2d_count
+                   << original_conv2d_count
+                   << " depthwiseConv2d=" << delegated_depthwise_conv2d_count
+                   << "/" << original_depthwise_conv2d_count
                    << " residualCpu=" << residual_cpu_node_count
                    << " residualCompute=" << residual_cpu_compute_node_count
                    << " nnapiErrno=" << diagnostic_record->nnapi_errno;
@@ -653,35 +682,41 @@ CreateInferenceInterpreterDelegateRunner(
     }
   }
 
-  ABSL_ASSIGN_OR_RETURN(
-      auto input_output_tensor_names,
-      InferenceIoMapper::GetInputOutputTensorNamesFromInterpreter(
-          *interpreter));
+  InputOutputTensorNames input_output_tensor_names;
   std::unique_ptr<InferenceFeedbackManager> inference_feedback_manager;
   absl::flat_hash_set<int> ignored_output_tensor_indices;
-  if (input_output_config) {
-    if (!input_output_config->ignored_output_tensor_indices().empty()) {
-      RET_CHECK(!input_output_config->has_output_tensor_indices_map() &&
-                !input_output_config->has_output_tensor_names_map())
-          << "Ignored model outputs cannot be combined with output remapping.";
-      RET_CHECK(input_output_config->feedback_tensor_links().empty())
-          << "Ignored model outputs cannot be combined with feedback links.";
-      for (const int output_index :
-           input_output_config->ignored_output_tensor_indices()) {
-        RET_CHECK(output_index >= 0 &&
-                  output_index < interpreter->outputs().size())
-            << "Ignored model output index is out of range: " << output_index;
-        RET_CHECK(ignored_output_tensor_indices.insert(output_index).second)
-            << "Ignored model output indices must be unique: " << output_index;
+  {
+    ABSL_ASSIGN_OR_RETURN(
+        input_output_tensor_names,
+        InferenceIoMapper::GetInputOutputTensorNamesFromInterpreter(
+            *interpreter));
+    if (input_output_config) {
+      if (!input_output_config->ignored_output_tensor_indices().empty()) {
+        RET_CHECK(!input_output_config->has_output_tensor_indices_map() &&
+                  !input_output_config->has_output_tensor_names_map())
+            << "Ignored model outputs cannot be combined with output "
+               "remapping.";
+        RET_CHECK(input_output_config->feedback_tensor_links().empty())
+            << "Ignored model outputs cannot be combined with feedback links.";
+        for (const int output_index :
+             input_output_config->ignored_output_tensor_indices()) {
+          RET_CHECK(output_index >= 0 &&
+                    output_index < interpreter->outputs().size())
+              << "Ignored model output index is out of range: " << output_index;
+          RET_CHECK(ignored_output_tensor_indices.insert(output_index).second)
+              << "Ignored model output indices must be unique: "
+              << output_index;
+        }
       }
+      // Create inference_feedback_manager if input_output_config is available.
+      inference_feedback_manager = std::make_unique<InferenceFeedbackManager>();
+      ABSL_RETURN_IF_ERROR(inference_feedback_manager->Init(
+          *input_output_config, input_output_tensor_names, interpreter.get()));
     }
-    // Create inference_feedback_manager if input_output_config is available.
-    inference_feedback_manager = std::make_unique<InferenceFeedbackManager>();
-    ABSL_RETURN_IF_ERROR(inference_feedback_manager->Init(
-        *input_output_config, input_output_tensor_names, interpreter.get()));
-  }
-  if (enable_zero_copy_tensor_io) {
-    ABSL_RETURN_IF_ERROR(VerifyModelTensorsForCustomAllocation(*interpreter));
+    if (enable_zero_copy_tensor_io) {
+      ABSL_RETURN_IF_ERROR(VerifyModelTensorsForCustomAllocation(
+          *interpreter, ignored_output_tensor_indices));
+    }
   }
   std::function<int()> get_delegate_errno;
   if (diagnostics_config != nullptr) {
@@ -693,7 +728,9 @@ CreateInferenceInterpreterDelegateRunner(
       std::move(inference_feedback_manager), enable_zero_copy_tensor_io,
       std::move(ignored_output_tensor_indices), memory_manager,
       diagnostic_record, std::move(get_delegate_errno));
-  ABSL_RETURN_IF_ERROR(runner->InitializeZeroCopyStorage());
+  {
+    ABSL_RETURN_IF_ERROR(runner->InitializeZeroCopyStorage());
+  }
   if (diagnostic_record != nullptr) {
     diagnostic_record->setup_succeeded = true;
   }

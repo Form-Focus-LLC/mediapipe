@@ -73,6 +73,25 @@ TEST(Cpu, TestAlignedMemoryAllocation) {
   }
 }
 
+TEST(Cpu, MemoryManagerReusesCpuOnlyBackingWithoutAliasingLiveTensors) {
+  MultiPoolOptions options;
+  options.keep_count = 2;
+  MemoryManager memory_manager(options);
+  void* first_address = nullptr;
+  {
+    Tensor first(Tensor::ElementType::kFloat32, Tensor::Shape{1, 4},
+                 &memory_manager, /*memory_alignment=*/64);
+    first_address = first.GetCpuWriteView().buffer<void>();
+    Tensor simultaneous(Tensor::ElementType::kFloat32, Tensor::Shape{1, 4},
+                        &memory_manager, /*memory_alignment=*/64);
+    EXPECT_NE(simultaneous.GetCpuWriteView().buffer<void>(), first_address);
+  }
+
+  Tensor reused(Tensor::ElementType::kFloat32, Tensor::Shape{1, 4},
+                &memory_manager, /*memory_alignment=*/64);
+  EXPECT_EQ(reused.GetCpuWriteView().buffer<void>(), first_address);
+}
+
 TEST(Cpu, TestTensorMove) {
   Tensor t1(Tensor::ElementType::kFloat32, Tensor::Shape{4, 3, 2, 3},
             Tensor::QuantizationParameters(0.5, 127));

@@ -191,6 +191,8 @@ public class BaseOptionsUtilsTest {
                 BaseOptions.DelegateOptions.NnapiOptions.builder()
                     .setAcceleratorName("google-edgetpu")
                     .setAllowFp16(true)
+                    .setEnableZeroCopyTensorIo(true)
+                    .setEnableOutputTensorPruning(false)
                     .build())
             .build();
     AccelerationProto.Acceleration acceleration =
@@ -202,6 +204,16 @@ public class BaseOptionsUtilsTest {
     assertThat(acceleration.getNnapi().getAllowFp16()).isTrue();
     assertThat(acceleration.getNnapi().getDisallowNnapiCpu()).isTrue();
     assertThat(acceleration.getNnapi().getRequireFullDelegation()).isTrue();
+    assertThat(acceleration.getNnapi().getEnableZeroCopyTensorIo()).isTrue();
+    assertThat(acceleration.getNnapi().getEnableOutputTensorPruning()).isFalse();
+
+    BaseOptions.DelegateOptions.NnapiOptions defaults =
+        BaseOptions.DelegateOptions.NnapiOptions.builder()
+            .setAcceleratorName("google-edgetpu")
+            .setAllowFp16(false)
+            .build();
+    assertThat(defaults.enableZeroCopyTensorIo()).isFalse();
+    assertThat(defaults.enableOutputTensorPruning()).isTrue();
 
     assertThrows(
         IllegalArgumentException.class,

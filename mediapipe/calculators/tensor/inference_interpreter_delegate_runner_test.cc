@@ -96,15 +96,17 @@ class InferenceCalculatorDelegateRunnnerTest : public ::testing::Test {
       api2::Packet<tflite::OpResolver> op_resolver, TfLiteDelegatePtr delegate,
       bool enable_zero_copy_tensor_io,
       const std::vector<std::vector<VectorT>>& inputs,
-      const std::vector<std::vector<VectorT>>& expected_outputs) {
+      const std::vector<std::vector<VectorT>>& expected_outputs,
+      const InferenceCalculatorOptions::InputOutputConfig* input_output_config =
+          nullptr) {
     return ExecuteAnyInvocableInGraphCalculator(
         [&](CalculatorContext* cc) -> absl::Status {
           ABSL_ASSIGN_OR_RETURN(
               auto inference_runner,
               CreateInferenceInterpreterDelegateRunner(
                   std::move(model), std::move(op_resolver), std::move(delegate),
-                  /*interpreter_num_threads=*/-1,
-                  /*input_output_config=*/nullptr, enable_zero_copy_tensor_io));
+                  /*interpreter_num_threads=*/-1, input_output_config,
+                  enable_zero_copy_tensor_io));
           // Prepare input tensors.
           std::vector<Tensor> input_tensors;
           input_tensors.reserve(inputs.size());
@@ -392,6 +394,91 @@ TEST_F(InferenceCalculatorDelegateRunnnerTest,
       StatusIs(absl::StatusCode::kInternal,
                HasSubstr("Custom allocation is not supported for models with "
                          "input->output passthrough tensors")));
+}
+
+TEST_F(InferenceCalculatorDelegateRunnnerTest,
+       IgnoredMiddleOutputIsCompactedForCopying) {
+  std::unique_ptr<Resources> resources = CreateDefaultResources();
+  MP_ASSERT_OK_AND_ASSIGN(
+      auto model,
+      TfLiteModelLoader::LoadFromPath(*resources, k3In3OutSwaps2And0ModelPath));
+  auto resolver = PacketAdopting<tflite::OpResolver>(
+      std::make_unique<
+          tflite::ops::builtin::BuiltinOpResolverWithoutDefaultDelegates>());
+  InferenceCalculatorOptions::InputOutputConfig config;
+  config.add_ignored_output_tensor_indices(1);
+
+  MP_EXPECT_OK(
+      (CreateAndRunInferenceRunner<float, Tensor::ElementType::kFloat32>(
+          std::move(model), std::move(resolver), /*delegate=*/nullptr,
+          /*enable_zero_copy_tensor_io=*/false,
+          /*inputs=*/{{1.f}, {2.f}, {3.f}},
+          /*expected_outputs=*/{{3.f}, {1.f}}, &config)));
+}
+
+TEST_F(InferenceCalculatorDelegateRunnnerTest,
+       IgnoredPassthroughOutputsAreCompatibleWithCustomAllocation) {
+  std::unique_ptr<Resources> resources = CreateDefaultResources();
+  MP_ASSERT_OK_AND_ASSIGN(
+      auto model,
+      TfLiteModelLoader::LoadFromPath(*resources, k3In3OutSwaps2And0ModelPath));
+  auto resolver = PacketAdopting<tflite::OpResolver>(
+      std::make_unique<
+          tflite::ops::builtin::BuiltinOpResolverWithoutDefaultDelegates>());
+  InferenceCalculatorOptions::InputOutputConfig config;
+  config.add_ignored_output_tensor_indices(0);
+  config.add_ignored_output_tensor_indices(1);
+  config.add_ignored_output_tensor_indices(2);
+
+  MP_EXPECT_OK(
+      (CreateAndRunInferenceRunner<float, Tensor::ElementType::kFloat32>(
+          std::move(model), std::move(resolver), /*delegate=*/nullptr,
+          /*enable_zero_copy_tensor_io=*/true,
+          /*inputs=*/{{1.f}, {2.f}, {3.f}},
+          /*expected_outputs=*/{}, &config)));
+}
+
+TEST_F(InferenceCalculatorDelegateRunnnerTest,
+       RejectsInvalidDuplicateAndRemappedIgnoredOutputs) {
+  const auto create_with_config =
+      [&](InferenceCalculatorOptions::InputOutputConfig config)
+      -> absl::Status {
+    std::unique_ptr<Resources> resources = CreateDefaultResources();
+    ABSL_ASSIGN_OR_RETURN(auto model,
+                          TfLiteModelLoader::LoadFromPath(
+                              *resources, k3In3OutSwaps2And0ModelPath));
+    auto resolver = PacketAdopting<tflite::OpResolver>(
+        std::make_unique<
+            tflite::ops::builtin::BuiltinOpResolverWithoutDefaultDelegates>());
+    return ExecuteAnyInvocableInGraphCalculator(
+        [model = std::move(model), resolver = std::move(resolver),
+         config = std::move(config)](CalculatorContext*) -> absl::Status {
+          auto runner = CreateInferenceInterpreterDelegateRunner(
+              std::move(model), std::move(resolver), /*delegate=*/nullptr,
+              /*interpreter_num_threads=*/-1, &config,
+              /*enable_zero_copy_tensor_io=*/false);
+          return runner.status();
+        });
+  };
+
+  InferenceCalculatorOptions::InputOutputConfig out_of_range;
+  out_of_range.add_ignored_output_tensor_indices(3);
+  EXPECT_THAT(create_with_config(std::move(out_of_range)),
+              StatusIs(absl::StatusCode::kInternal, HasSubstr("out of range")));
+
+  InferenceCalculatorOptions::InputOutputConfig duplicate;
+  duplicate.add_ignored_output_tensor_indices(1);
+  duplicate.add_ignored_output_tensor_indices(1);
+  EXPECT_THAT(
+      create_with_config(std::move(duplicate)),
+      StatusIs(absl::StatusCode::kInternal, HasSubstr("must be unique")));
+
+  InferenceCalculatorOptions::InputOutputConfig remapped;
+  remapped.add_ignored_output_tensor_indices(1);
+  remapped.mutable_output_tensor_indices_map()->add_model_tensor_indices(0);
+  EXPECT_THAT(create_with_config(std::move(remapped)),
+              StatusIs(absl::StatusCode::kInternal,
+                       HasSubstr("cannot be combined with output remapping")));
 }
 
 }  // namespace

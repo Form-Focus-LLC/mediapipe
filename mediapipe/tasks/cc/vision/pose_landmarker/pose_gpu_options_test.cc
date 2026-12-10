@@ -56,5 +56,41 @@ TEST(PoseGpuOptionsTest, CpuAccelerationRemainsUnchanged) {
   EXPECT_EQ(PoseSubtaskAcceleration(parent, "detector").SerializeAsString(),
             parent.SerializeAsString());
 }
+
+TEST(PoseGpuOptionsTest, NnapiCacheSeparatesRolesAndPreservesRuntimePolicy) {
+  core::proto::Acceleration parent;
+  auto* nnapi = parent.mutable_nnapi();
+  nnapi->set_cache_dir("/private/nnapi");
+  nnapi->set_model_token("task_and_driver_hash");
+  nnapi->set_accelerator_name("test-accelerator");
+  nnapi->set_allow_fp16(true);
+  nnapi->set_disallow_nnapi_cpu(true);
+  nnapi->set_require_full_delegation(true);
+  nnapi->set_enable_zero_copy_tensor_io(true);
+  nnapi->set_enable_output_tensor_pruning(false);
+
+  const auto detector = PoseSubtaskAcceleration(parent, "detector");
+  const auto landmarks = PoseSubtaskAcceleration(parent, "landmarks");
+  EXPECT_NE(detector.nnapi().model_token(), landmarks.nnapi().model_token());
+  EXPECT_EQ(detector.nnapi().cache_dir(), "/private/nnapi");
+  EXPECT_EQ(detector.nnapi().accelerator_name(), "test-accelerator");
+  EXPECT_TRUE(detector.nnapi().allow_fp16());
+  EXPECT_TRUE(detector.nnapi().disallow_nnapi_cpu());
+  EXPECT_TRUE(detector.nnapi().require_full_delegation());
+  EXPECT_TRUE(detector.nnapi().enable_zero_copy_tensor_io());
+  EXPECT_FALSE(detector.nnapi().enable_output_tensor_pruning());
+  EXPECT_FALSE(landmarks.nnapi().enable_output_tensor_pruning());
+  EXPECT_EQ(parent.nnapi().model_token(), "task_and_driver_hash");
+}
+
+TEST(PoseGpuOptionsTest, PartialNnapiCacheIsDisabledForBothRoles) {
+  core::proto::Acceleration parent;
+  parent.mutable_nnapi()->set_cache_dir("/private/nnapi");
+  parent.mutable_nnapi()->set_accelerator_name("test-accelerator");
+  const auto child = PoseSubtaskAcceleration(parent, "detector");
+  EXPECT_FALSE(child.nnapi().has_cache_dir());
+  EXPECT_FALSE(child.nnapi().has_model_token());
+  EXPECT_EQ(child.nnapi().accelerator_name(), "test-accelerator");
+}
 }  // namespace
 }  // namespace mediapipe::tasks::vision::pose_landmarker

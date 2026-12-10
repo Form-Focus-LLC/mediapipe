@@ -70,6 +70,88 @@ bool TensorBufferPool::Buffer::AdoptCpuBuffer(void* cpu_buffer) {
   return true;
 }
 
+class TensorBufferPool::CpuPool : public std::enable_shared_from_this<CpuPool> {
+ public:
+  explicit CpuPool(MultiPoolOptions options)
+      : keep_count_(std::max(0, options.keep_count)),
+        max_keys_(std::max(1, options.max_pool_count)) {}
+
+  std::shared_ptr<Buffer> Get(const TensorBufferSpec& spec) {
+    ABSL_CHECK_EQ(spec.context_id, 0u);
+    std::unique_ptr<Buffer> buffer;
+    {
+      absl::MutexLock lock(&mutex_);
+      auto it = entries_.try_emplace(spec).first;
+      Entry& entry = it->second;
+      entry.last_use = ++use_sequence_;
+      ++entry.in_use;
+      if (!entry.available.empty()) {
+        buffer = std::move(entry.available.back());
+        entry.available.pop_back();
+      } else {
+        buffer = std::make_unique<Buffer>(spec);
+      }
+    }
+
+    std::weak_ptr<CpuPool> weak_owner = shared_from_this();
+    return std::shared_ptr<Buffer>(
+        buffer.release(), [weak_owner, spec](Buffer* returned) {
+          if (auto owner = weak_owner.lock()) {
+            owner->Return(spec, std::unique_ptr<Buffer>(returned));
+          } else {
+            delete returned;
+          }
+        });
+  }
+
+ private:
+  struct Entry {
+    int in_use = 0;
+    uint64_t last_use = 0;
+    std::vector<std::unique_ptr<Buffer>> available;
+  };
+
+  void Return(const TensorBufferSpec& spec, std::unique_ptr<Buffer> buffer) {
+    absl::MutexLock lock(&mutex_);
+    auto it = entries_.find(spec);
+    ABSL_CHECK(it != entries_.end());
+    Entry& entry = it->second;
+    --entry.in_use;
+    entry.last_use = ++use_sequence_;
+    const int retained_limit = std::max(0, keep_count_ - entry.in_use);
+    if (buffer->reusable() && entry.available.size() < retained_limit) {
+      entry.available.push_back(std::move(buffer));
+    }
+    EvictUnusedEntries();
+  }
+
+  void EvictUnusedEntries() ABSL_EXCLUSIVE_LOCKS_REQUIRED(mutex_) {
+    while (entries_.size() > max_keys_) {
+      auto oldest = entries_.end();
+      for (auto it = entries_.begin(); it != entries_.end(); ++it) {
+        if (it->second.in_use != 0) continue;
+        if (oldest == entries_.end() ||
+            it->second.last_use < oldest->second.last_use) {
+          oldest = it;
+        }
+      }
+      if (oldest == entries_.end()) return;
+      entries_.erase(oldest);
+    }
+  }
+
+  const int keep_count_;
+  const size_t max_keys_;
+  absl::Mutex mutex_;
+  uint64_t use_sequence_ ABSL_GUARDED_BY(mutex_) = 0;
+  std::map<TensorBufferSpec, Entry> entries_ ABSL_GUARDED_BY(mutex_);
+};
+
+std::shared_ptr<TensorBufferPool::Buffer> TensorBufferPool::GetCpuBuffer(
+    const TensorBufferSpec& spec) {
+  return cpu_pool_->Get(spec);
+}
+
 #if MEDIAPIPE_OPENGL_ES_VERSION >= MEDIAPIPE_OPENGL_ES_31
 GLuint TensorBufferPool::Buffer::GetOpenGlBuffer(
     const std::shared_ptr<GlContext>& current_context) {
@@ -256,7 +338,8 @@ std::shared_ptr<TensorBufferPool::Buffer> TensorBufferPool::GetBuffer(
 #endif  // MEDIAPIPE_OPENGL_ES_VERSION >= MEDIAPIPE_OPENGL_ES_31
 
 TensorBufferPool::TensorBufferPool(MultiPoolOptions options)
-    : options_(options)
+    : options_(options),
+      cpu_pool_(std::make_shared<CpuPool>(options))
 #if MEDIAPIPE_OPENGL_ES_VERSION >= MEDIAPIPE_OPENGL_ES_31
       , pool_id_([] {
           static std::atomic<uint64_t> next_id{1};

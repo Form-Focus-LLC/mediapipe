@@ -8,11 +8,101 @@
 
 #include <cstdlib>
 #include <memory>
+#include <set>
 #include <thread>
 #include <vector>
 
 #include "absl/synchronization/barrier.h"
 #include "mediapipe/framework/port/gtest.h"
+
+namespace mediapipe {
+namespace {
+
+TEST(TensorBufferCpuPoolTest, ReusesIdleBackingWithoutAliasingActiveLease) {
+  MultiPoolOptions options;
+  options.keep_count = 2;
+  auto pool = std::make_shared<TensorBufferPool>(options);
+  const TensorBufferSpec spec{/*element_type=*/1,
+                              /*dimensions=*/{1, 4},
+                              /*byte_size=*/16,
+                              /*memory_alignment=*/64,
+                              /*context_id=*/0};
+  auto first = pool->GetCpuBuffer(spec);
+  auto second = pool->GetCpuBuffer(spec);
+  void* first_address = first->GetCpuBuffer();
+  EXPECT_NE(first_address, second->GetCpuBuffer());
+  EXPECT_EQ(reinterpret_cast<uintptr_t>(first_address) % 64, 0);
+
+  first.reset();
+  auto reused = pool->GetCpuBuffer(spec);
+  EXPECT_EQ(reused->GetCpuBuffer(), first_address);
+}
+
+TEST(TensorBufferCpuPoolTest, ShapeAndAlignmentAreIndependentKeys) {
+  auto pool = std::make_shared<TensorBufferPool>();
+  TensorBufferSpec spec{/*element_type=*/1,
+                        /*dimensions=*/{1, 4},
+                        /*byte_size=*/16,
+                        /*memory_alignment=*/0,
+                        /*context_id=*/0};
+  auto first = pool->GetCpuBuffer(spec);
+  void* first_address = first->GetCpuBuffer();
+  first.reset();
+
+  spec.dimensions = {2, 2};
+  auto reshaped = pool->GetCpuBuffer(spec);
+  EXPECT_NE(reshaped->GetCpuBuffer(), first_address);
+  reshaped.reset();
+
+  spec.dimensions = {1, 4};
+  spec.memory_alignment = 64;
+  auto aligned = pool->GetCpuBuffer(spec);
+  EXPECT_NE(aligned->GetCpuBuffer(), first_address);
+}
+
+TEST(TensorBufferCpuPoolTest, OutstandingLeaseSurvivesPoolDestruction) {
+  auto pool = std::make_shared<TensorBufferPool>();
+  const TensorBufferSpec spec{/*element_type=*/1,
+                              /*dimensions=*/{1, 4},
+                              /*byte_size=*/16,
+                              /*memory_alignment=*/0,
+                              /*context_id=*/0};
+  auto lease = pool->GetCpuBuffer(spec);
+  EXPECT_NE(lease->GetCpuBuffer(), nullptr);
+  pool.reset();
+  EXPECT_NE(lease->GetCpuBuffer(), nullptr);
+  lease.reset();
+}
+
+TEST(TensorBufferCpuPoolTest, ConcurrentActiveLeasesNeverAlias) {
+  constexpr int kThreadCount = 8;
+  auto pool = std::make_shared<TensorBufferPool>();
+  const TensorBufferSpec spec{/*element_type=*/1,
+                              /*dimensions=*/{1, 4},
+                              /*byte_size=*/16,
+                              /*memory_alignment=*/64,
+                              /*context_id=*/0};
+  absl::Barrier start(kThreadCount);
+  absl::Barrier all_acquired(kThreadCount);
+  std::vector<void*> addresses(kThreadCount);
+  std::vector<std::thread> workers;
+  workers.reserve(kThreadCount);
+  for (int i = 0; i < kThreadCount; ++i) {
+    workers.emplace_back([&, i] {
+      start.Block();
+      auto lease = pool->GetCpuBuffer(spec);
+      addresses[i] = lease->GetCpuBuffer();
+      all_acquired.Block();
+    });
+  }
+  for (auto& worker : workers) worker.join();
+
+  const std::set<void*> unique_addresses(addresses.begin(), addresses.end());
+  EXPECT_EQ(unique_addresses.size(), kThreadCount);
+}
+
+}  // namespace
+}  // namespace mediapipe
 
 #if MEDIAPIPE_OPENGL_ES_VERSION >= MEDIAPIPE_OPENGL_ES_31
 namespace mediapipe {

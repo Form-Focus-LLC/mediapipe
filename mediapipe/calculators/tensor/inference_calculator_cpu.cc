@@ -151,7 +151,13 @@ InferenceCalculatorCpuImpl::CreateInferenceRunner(CalculatorContext* cc) {
       &options.input_output_config(),
       options.delegate().has_nnapi() &&
           options.delegate().nnapi().enable_zero_copy_tensor_io(),
-      &diagnostics_config, memory_manager_);
+      &diagnostics_config,
+      // NNAPI output pooling added overhead in the Pixel assessment. Keep each
+      // output Tensor's aligned backing independently owned; custom allocation
+      // still borrows it only during Run. Use the resolved backend so legacy
+      // options and delegate side packets follow the same policy. Other
+      // backends retain their pooling policy.
+      diagnostics_config.requested_backend == "NNAPI" ? nullptr : memory_manager_);
 }
 
 absl::StatusOr<TfLiteDelegatePtr>

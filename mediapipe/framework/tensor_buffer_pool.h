@@ -52,8 +52,8 @@ struct TensorBufferSpec {
   bool operator<(const TensorBufferSpec& other) const;
 };
 
-// A bounded, shape-keyed pool for Tensor OpenGL shader-storage buffers and
-// their lazily allocated CPU backing.
+// A bounded, shape-keyed pool for Tensor CPU backing and OpenGL
+// shader-storage buffers.
 // Defaults retain at most two buffers per shape and ten idle shape keys. In-use
 // leases are never evicted; temporary overflow drains when those leases return.
 // Each GL context exclusively owns its shape map and free lists. The only pool
@@ -101,6 +101,10 @@ class TensorBufferPool {
       MultiPoolOptions options = kDefaultMultiPoolOptions);
   ~TensorBufferPool();
 
+  // Returns a thread-safe CPU-only lease. The last reference returns the
+  // backing to this pool; a lease may safely outlive the pool itself.
+  std::shared_ptr<Buffer> GetCpuBuffer(const TensorBufferSpec& spec);
+
 #if MEDIAPIPE_OPENGL_ES_VERSION >= MEDIAPIPE_OPENGL_ES_31
   // Must be called with current_context current. The last lease may be released
   // on any thread: its deleter routes bookkeeping back to that context. A lease
@@ -111,7 +115,9 @@ class TensorBufferPool {
 #endif
 
  private:
+  class CpuPool;
   const MultiPoolOptions options_;
+  std::shared_ptr<CpuPool> cpu_pool_;
 #if MEDIAPIPE_OPENGL_ES_VERSION >= MEDIAPIPE_OPENGL_ES_31
   struct KeyBudget;
   class ContextPool;

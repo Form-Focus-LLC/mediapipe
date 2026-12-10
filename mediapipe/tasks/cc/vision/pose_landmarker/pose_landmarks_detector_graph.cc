@@ -490,7 +490,9 @@ class SinglePoseLandmarksDetectorGraph : public core::ModelTaskGraph {
         acceleration.has_nnapi() || acceleration.has_xnnpack() ||
         acceleration.has_tflite();
     const bool segmentation_tensor_materialized =
-        output_segmentation_mask || !interpreter_runner;
+        output_segmentation_mask || !interpreter_runner ||
+        (acceleration.has_nnapi() &&
+         !acceleration.nnapi().enable_output_tensor_pruning());
     const std::vector<int> ignored_output_tensor_indices =
         segmentation_tensor_materialized ? std::vector<int>{}
                                          : std::vector<int>{2};

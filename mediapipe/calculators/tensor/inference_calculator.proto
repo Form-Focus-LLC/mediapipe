@@ -182,6 +182,16 @@ message InferenceCalculatorOptions {
       // custom-allocation API. This removes the runner's ordinary host copy;
       // it does not register NNAPI shared memory or promise device zero-copy.
       optional bool enable_zero_copy_tensor_io = 7 [default = false];
+      // Operation tracing was retired after the Pixel timing assessment.
+      reserved 8;
+      reserved "enable_operation_tracing";
+      // NNAPI output pooling was removed after the Pixel timing assessment.
+      // Never reuse the old diagnostic field number or name.
+      reserved 9;
+      reserved "enable_output_tensor_pooling";
+      // Allows task graphs to omit unused model outputs from host materialization.
+      // False retains them without enabling downstream segmentation postprocessing.
+      optional bool enable_output_tensor_pruning = 10 [default = true];
     }
     message Xnnpack {
       reserved 3;
