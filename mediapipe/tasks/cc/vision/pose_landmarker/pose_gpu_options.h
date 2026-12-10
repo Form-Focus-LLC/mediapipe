@@ -20,6 +20,21 @@ namespace mediapipe::tasks::vision::pose_landmarker {
 inline core::proto::Acceleration PoseSubtaskAcceleration(
     const core::proto::Acceleration& parent, absl::string_view model_role) {
   auto child = parent;
+  if (child.has_litert() && child.litert().has_gpu()) {
+    auto* gpu = child.mutable_litert()->mutable_gpu();
+    if (!gpu->has_cache_options()) return child;
+    auto* cache = gpu->mutable_cache_options();
+    if (!cache->model_cache_key().empty()) {
+      cache->set_model_cache_key(absl::StrCat(
+          cache->model_cache_key(), "_posecache_v2_", model_role,
+          "_litert_backend", gpu->backend(), "_precision", gpu->precision()));
+    } else {
+      // A parent cache directory is not an identity for either embedded model.
+      // Keep inference available, but do not let them share an unkeyed cache.
+      gpu->clear_cache_options();
+    }
+    return child;
+  }
   if (!child.has_gpu()) return child;
   auto* gpu = child.mutable_gpu();
   gpu->set_use_advanced_gpu_api(true);

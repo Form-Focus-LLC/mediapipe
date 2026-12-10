@@ -131,7 +131,11 @@ public final class BaseOptionsUtils {
       case NPU:
         accelerationBuilder.setLitert(
             InferenceCalculatorProto.InferenceCalculatorOptions.Delegate.LiteRt
-                .getDefaultInstance());
+                .newBuilder()
+                .setNpu(
+                    InferenceCalculatorProto.InferenceCalculatorOptions.Delegate.LiteRt.Npu
+                        .getDefaultInstance())
+                .build());
         options
             .delegateOptions()
             .ifPresent(
@@ -188,9 +192,20 @@ public final class BaseOptionsUtils {
   }
 
   static void configureCpuGraph(CalculatorGraphConfig.Builder graph, BaseOptions options) {
-    if (options.delegate() != Delegate.CPU || !options.delegateOptions().isPresent()) return;
-    BaseOptions.DelegateOptions.CpuOptions cpu =
-        (BaseOptions.DelegateOptions.CpuOptions) options.delegateOptions().get();
+    if (!options.delegateOptions().isPresent()) return;
+    BaseOptions.DelegateOptions.CpuOptions cpu;
+    if (options.delegate() == Delegate.CPU) {
+      cpu = (BaseOptions.DelegateOptions.CpuOptions) options.delegateOptions().get();
+    } else if (options.delegate() == Delegate.LITERT) {
+      BaseOptions.DelegateOptions.LiteRtOptions litert =
+          (BaseOptions.DelegateOptions.LiteRtOptions) options.delegateOptions().get();
+      if (!litert.cpuOptions().isPresent()) return;
+      cpu = litert.cpuOptions().get();
+    } else {
+      return;
+    }
+    // Keep per-graph scheduling separate from LiteRT's per-model CPU pool.
+    // Every round-robin graph continues to own and close its own executor.
     if (!cpu.graphNumThreads().isPresent()) return;
     graph.addExecutor(ExecutorConfig.newBuilder().setName("").setType("ThreadPoolExecutor")
         .setOptions(MediaPipeOptions.newBuilder().setExtension(ThreadPoolExecutorOptions.ext,

@@ -1151,6 +1151,9 @@ cc_library(
         ":inference_calculator_interface",
         ":inference_calculator_xnnpack",
     ] + select({
+        "//mediapipe:android": [":inference_calculator_litert"],
+        "//conditions:default": [],
+    }) + select({
         "//conditions:default": [":inference_calculator_gl_if_compute_shader_available"],
         ":platform_apple_with_gpu": [":inference_calculator_metal"],
     }),

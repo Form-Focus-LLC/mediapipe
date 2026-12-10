@@ -54,6 +54,13 @@ class InferenceCalculatorSelectorImpl
             subgraph_node);
     std::vector<absl::string_view> impls;
 
+#if MEDIAPIPE_FORCE_CPU_INFERENCE
+    if (options.has_delegate() && options.delegate().has_litert()) {
+      return absl::FailedPreconditionError(
+          "LiteRT was requested in a force-CPU inference build.");
+    }
+#endif
+
 #if !MEDIAPIPE_FORCE_CPU_INFERENCE
 
     const bool should_use_litert =
@@ -96,6 +103,12 @@ class InferenceCalculatorSelectorImpl
     for (const auto& suffix : impls) {
       const auto impl = absl::StrCat("InferenceCalculator", suffix);
       if (!CalculatorBaseRegistry::IsRegistered(impl)) {
+        // An explicitly requested LiteRT backend must never become another
+        // backend merely because its calculator was omitted from the binary.
+        if (options.has_delegate() && options.delegate().has_litert()) {
+          return absl::FailedPreconditionError(
+              "LiteRT was requested but InferenceCalculatorLiteRt is not linked.");
+        }
         missing_impls.push_back(impl);
         continue;
       };
