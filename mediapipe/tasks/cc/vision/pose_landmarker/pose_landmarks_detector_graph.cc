@@ -141,12 +141,16 @@ absl::Status SanityCheckOptions(
   return absl::OkStatus();
 }
 
-// Split pose landmark detection model output tensor into five parts,
-// representing landmarks, presence scores, segmentation, heatmap, and world
-// landmarks respectively.
+// Split the materialized pose outputs. When masks are disabled, inference
+// leaves segmentation output index 2 in persistent interpreter storage and the
+// returned vector is compacted to landmarks, presence, heatmap, and world.
 void ConfigureSplitTensorVectorCalculator(
+    bool segmentation_tensor_materialized,
     mediapipe::SplitVectorCalculatorOptions* options) {
-  for (int i = 0; i < kModelOutputTensorSplitNum; ++i) {
+  const int output_count =
+      segmentation_tensor_materialized ? kModelOutputTensorSplitNum
+                                       : kModelOutputTensorSplitNum - 1;
+  for (int i = 0; i < output_count; ++i) {
     auto* range = options->add_ranges();
     range->set_begin(i);
     range->set_end(i + 1);
@@ -481,21 +485,38 @@ class SinglePoseLandmarksDetectorGraph : public core::ModelTaskGraph {
           Merge(enabled_source_image_size, image_size, graph);
     }
 
+    const auto& acceleration = subgraph_options.base_options().acceleration();
+    const bool interpreter_runner =
+        acceleration.has_nnapi() || acceleration.has_xnnpack() ||
+        acceleration.has_tflite();
+    const bool segmentation_tensor_materialized =
+        output_segmentation_mask || !interpreter_runner;
+    const std::vector<int> ignored_output_tensor_indices =
+        segmentation_tensor_materialized ? std::vector<int>{}
+                                         : std::vector<int>{2};
     auto& inference = AddInference(
-        model_resources, subgraph_options.base_options().acceleration(), graph);
+        model_resources, acceleration, graph, ignored_output_tensor_indices);
     input_tensors >> inference.In(kTensorsTag);
 
     // Split model output tensors to multiple streams.
     auto& split_tensors_vector = graph.AddNode("SplitTensorVectorCalculator");
     ConfigureSplitTensorVectorCalculator(
+        segmentation_tensor_materialized,
         &split_tensors_vector
              .GetOptions<mediapipe::SplitVectorCalculatorOptions>());
     inference.Out(kTensorsTag) >> split_tensors_vector.In("");
-    auto landmark_tensors = split_tensors_vector.Out(0);
-    auto pose_flag_tensors = split_tensors_vector.Out(1);
-    auto segmentation_tensors = split_tensors_vector.Out(2);
-    auto heatmap_tensors = split_tensors_vector.Out(3);
-    auto world_landmark_tensors = split_tensors_vector.Out(4);
+    int materialized_output_index = 0;
+    auto landmark_tensors = split_tensors_vector.Out(materialized_output_index++);
+    auto pose_flag_tensors = split_tensors_vector.Out(materialized_output_index++);
+    std::optional<Source<std::vector<Tensor>>> segmentation_tensors;
+    if (segmentation_tensor_materialized) {
+      segmentation_tensors =
+          split_tensors_vector.Out(materialized_output_index++)
+              .Cast<std::vector<Tensor>>();
+    }
+    auto heatmap_tensors = split_tensors_vector.Out(materialized_output_index++);
+    auto world_landmark_tensors =
+        split_tensors_vector.Out(materialized_output_index);
 
     // Converts the pose-flag tensor into a float that represents the confidence
     // score of pose presence.
@@ -515,15 +536,22 @@ class SinglePoseLandmarksDetectorGraph : public core::ModelTaskGraph {
 
     // GateCalculator for tensors.
     auto& tensors_gate = graph.AddNode("GateCalculator");
-    landmark_tensors >> tensors_gate.In("")[0];
-    segmentation_tensors >> tensors_gate.In("")[1];
-    heatmap_tensors >> tensors_gate.In("")[2];
-    world_landmark_tensors >> tensors_gate.In("")[3];
+    int gate_index = 0;
+    landmark_tensors >> tensors_gate.In("")[gate_index++];
+    std::optional<Source<std::vector<Tensor>>> ensured_segmentation_tensors;
+    if (segmentation_tensors.has_value()) {
+      *segmentation_tensors >> tensors_gate.In("")[gate_index];
+      ensured_segmentation_tensors =
+          tensors_gate.Out(gate_index++).Cast<std::vector<Tensor>>();
+    }
+    heatmap_tensors >> tensors_gate.In("")[gate_index++];
+    world_landmark_tensors >> tensors_gate.In("")[gate_index];
     pose_presence >> tensors_gate.In("ALLOW");
     auto ensured_landmarks_tensors = tensors_gate.Out(0);
-    auto ensured_segmentation_tensors = tensors_gate.Out(1);
-    auto ensured_heatmap_tensors = tensors_gate.Out(2);
-    auto ensured_world_landmark_tensors = tensors_gate.Out(3);
+    const int heatmap_gate_index = segmentation_tensor_materialized ? 2 : 1;
+    auto ensured_heatmap_tensors = tensors_gate.Out(heatmap_gate_index);
+    auto ensured_world_landmark_tensors =
+        tensors_gate.Out(heatmap_gate_index + 1);
 
     // Decodes the landmark tensors into a list of landmarks, where the landmark
     // coordinates are normalized by the size of the input image to the model.
@@ -652,7 +680,7 @@ class SinglePoseLandmarksDetectorGraph : public core::ModelTaskGraph {
       ConfigureTensorsToSegmentationCalculator(
           &tensors_to_segmentation.GetOptions<
               mediapipe::TensorsToSegmentationCalculatorOptions>());
-      ensured_segmentation_tensors >> tensors_to_segmentation.In(kTensorsTag);
+      *ensured_segmentation_tensors >> tensors_to_segmentation.In(kTensorsTag);
       auto raw_segmentation_mask =
           tensors_to_segmentation[Output<Image>(kMaskTag)];
 

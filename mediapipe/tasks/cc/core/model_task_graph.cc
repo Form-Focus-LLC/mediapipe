@@ -115,6 +115,9 @@ class InferenceSubgraph : public Subgraph {
     auto& inference_options =
         inference_node.GetOptions<mediapipe::InferenceCalculatorOptions>();
     inference_options.mutable_delegate()->CopyFrom(inference_delegate);
+    inference_options.mutable_input_output_config()
+        ->mutable_ignored_output_tensor_indices()
+        ->CopyFrom(subgraph_options->ignored_output_tensor_indices());
     if (inference_delegate.has_xnnpack() &&
         inference_delegate.xnnpack().num_threads() > 0) {
       // XNNPACK owns its own pool; the interpreter setting separately controls CPU kernels
@@ -251,7 +254,8 @@ ModelTaskGraph::CreateModelAssetBundleResources(
 
 GenericNode& ModelTaskGraph::AddInference(
     const ModelResources& model_resources,
-    const proto::Acceleration& acceleration, Graph& graph) const {
+    const proto::Acceleration& acceleration, Graph& graph,
+    const std::vector<int>& ignored_output_tensor_indices) const {
   auto& inference_subgraph =
       graph.AddNode("mediapipe.tasks.core.InferenceSubgraph");
   auto& inference_subgraph_opts =
@@ -259,6 +263,9 @@ GenericNode& ModelTaskGraph::AddInference(
   inference_subgraph_opts.mutable_base_options()
       ->mutable_acceleration()
       ->CopyFrom(acceleration);
+  for (const int output_index : ignored_output_tensor_indices) {
+    inference_subgraph_opts.add_ignored_output_tensor_indices(output_index);
+  }
   // When the model resources tag is available, the ModelResourcesCalculator
   // will retrieve the cached model resources from the graph service by tag.
   // Otherwise, provides the external file and asks the

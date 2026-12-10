@@ -40,6 +40,7 @@
 #include "mediapipe/framework/calculator_framework.h"
 #include "mediapipe/framework/formats/tensor.h"
 #include "mediapipe/framework/inference_diagnostics_service.h"
+#include "mediapipe/framework/memory_manager.h"
 #include "mediapipe/framework/mediapipe_profiling.h"
 #include "mediapipe/framework/port/ret_check.h"
 #include "mediapipe/framework/port/status_macros.h"
@@ -81,7 +82,7 @@ absl::Status VerifyModelTensorsForCustomAllocation(
 
 absl::StatusOr<std::vector<Tensor>> AllocateOutputTensors(
     const std::vector<int>& model_output_indexes,
-    const Interpreter& interpreter) {
+    const Interpreter& interpreter, MemoryManager* memory_manager) {
   std::vector<Tensor> output_tensors;
   output_tensors.reserve(model_output_indexes.size());
   for (int i = 0; i < model_output_indexes.size(); ++i) {
@@ -89,7 +90,7 @@ absl::StatusOr<std::vector<Tensor>> AllocateOutputTensors(
         interpreter.tensor(interpreter.outputs()[model_output_indexes[i]]);
     ABSL_ASSIGN_OR_RETURN(Tensor output_tensor,
                           CreateTensorWithTfLiteTensorSpecs(
-                              *reference_tensor, /*memory_manager=*/nullptr,
+                              *reference_tensor, memory_manager,
                               tflite::kDefaultTensorAlignment));
     output_tensors.push_back(std::move(output_tensor));
   }
@@ -161,6 +162,8 @@ class InferenceInterpreterDelegateRunner : public InferenceRunner {
       InputOutputTensorNames&& input_output_tensor_names,
       std::unique_ptr<InferenceFeedbackManager> feedback_manager,
       bool enable_zero_copy_tensor_io,
+      absl::flat_hash_set<int> ignored_output_tensor_indices,
+      MemoryManager* memory_manager,
       std::shared_ptr<InferenceInstanceDiagnosticRecord> diagnostic_record,
       std::function<int()> get_delegate_errno)
       : model_(std::move(model)),
@@ -169,6 +172,9 @@ class InferenceInterpreterDelegateRunner : public InferenceRunner {
         input_output_tensor_names_(std::move(input_output_tensor_names)),
         feedback_manager_(std::move(feedback_manager)),
         enable_zero_copy_tensor_io_(enable_zero_copy_tensor_io),
+        ignored_output_tensor_indices_(
+            std::move(ignored_output_tensor_indices)),
+        memory_manager_(memory_manager),
         diagnostic_record_(std::move(diagnostic_record)),
         get_delegate_errno_(std::move(get_delegate_errno)) {}
 
@@ -184,7 +190,11 @@ class InferenceInterpreterDelegateRunner : public InferenceRunner {
     RET_CHECK(!feedback_manager_ || feedback_manager_->GetNumberOfFeedbackTensors() == 0)
         << "Zero-copy tensor I/O does not support feedback bindings.";
     io_indices_ = interpreter_->inputs();
-    io_indices_.insert(io_indices_.end(), interpreter_->outputs().begin(), interpreter_->outputs().end());
+    for (int i = 0; i < interpreter_->outputs().size(); ++i) {
+      if (!ignored_output_tensor_indices_.contains(i)) {
+        io_indices_.push_back(interpreter_->outputs()[i]);
+      }
+    }
     for (int index : io_indices_) {
       const TfLiteTensor* tensor = interpreter_->tensor(index);
       RET_CHECK(tensor && tensor->allocation_type != kTfLiteDynamic && tensor->bytes > 0)
@@ -227,6 +237,8 @@ class InferenceInterpreterDelegateRunner : public InferenceRunner {
   InputOutputTensorNames input_output_tensor_names_;
   std::unique_ptr<InferenceFeedbackManager> feedback_manager_;
   bool enable_zero_copy_tensor_io_ = false;
+  absl::flat_hash_set<int> ignored_output_tensor_indices_;
+  MemoryManager* memory_manager_ = nullptr;
   std::shared_ptr<InferenceInstanceDiagnosticRecord> diagnostic_record_;
   std::function<int()> get_delegate_errno_;
 };
@@ -254,6 +266,9 @@ absl::StatusOr<std::vector<Tensor>> InferenceInterpreterDelegateRunner::Run(
   output_indices_excluding_feedback_tensors.reserve(
       interpreter_->outputs().size() - num_feedback_tensors);
   for (int i = 0; i < interpreter_->outputs().size(); ++i) {
+    if (ignored_output_tensor_indices_.contains(i)) {
+      continue;
+    }
     if (feedback_manager_ &&
         feedback_manager_->IsFeedbackOutputTensorAtIndex(i)) {
       // Exclude feedback tensors from InferenceRunner output.
@@ -333,7 +348,7 @@ absl::StatusOr<std::vector<Tensor>> InferenceInterpreterDelegateRunner::Run(
   ABSL_ASSIGN_OR_RETURN(
       output_tensors,
       AllocateOutputTensors(output_indices_excluding_feedback_tensors,
-                            *interpreter_));
+                            *interpreter_, memory_manager_));
 
   if (enable_zero_copy_tensor_io_) {
     for (int i = 0; i < output_indices_excluding_feedback_tensors.size(); ++i) {
@@ -402,7 +417,8 @@ CreateInferenceInterpreterDelegateRunner(
     const mediapipe::InferenceCalculatorOptions::InputOutputConfig*
         input_output_config,
     bool enable_zero_copy_tensor_io,
-    const InferenceRunnerDiagnosticsConfig* diagnostics_config) {
+    const InferenceRunnerDiagnosticsConfig* diagnostics_config,
+    MemoryManager* memory_manager) {
   std::shared_ptr<InferenceInstanceDiagnosticRecord> diagnostic_record;
   if (diagnostics_config != nullptr) {
     diagnostic_record = std::make_shared<InferenceInstanceDiagnosticRecord>();
@@ -642,7 +658,23 @@ CreateInferenceInterpreterDelegateRunner(
       InferenceIoMapper::GetInputOutputTensorNamesFromInterpreter(
           *interpreter));
   std::unique_ptr<InferenceFeedbackManager> inference_feedback_manager;
+  absl::flat_hash_set<int> ignored_output_tensor_indices;
   if (input_output_config) {
+    if (!input_output_config->ignored_output_tensor_indices().empty()) {
+      RET_CHECK(!input_output_config->has_output_tensor_indices_map() &&
+                !input_output_config->has_output_tensor_names_map())
+          << "Ignored model outputs cannot be combined with output remapping.";
+      RET_CHECK(input_output_config->feedback_tensor_links().empty())
+          << "Ignored model outputs cannot be combined with feedback links.";
+      for (const int output_index :
+           input_output_config->ignored_output_tensor_indices()) {
+        RET_CHECK(output_index >= 0 &&
+                  output_index < interpreter->outputs().size())
+            << "Ignored model output index is out of range: " << output_index;
+        RET_CHECK(ignored_output_tensor_indices.insert(output_index).second)
+            << "Ignored model output indices must be unique: " << output_index;
+      }
+    }
     // Create inference_feedback_manager if input_output_config is available.
     inference_feedback_manager = std::make_unique<InferenceFeedbackManager>();
     ABSL_RETURN_IF_ERROR(inference_feedback_manager->Init(
@@ -659,6 +691,7 @@ CreateInferenceInterpreterDelegateRunner(
       std::move(model), std::move(interpreter), std::move(delegate),
       std::move(input_output_tensor_names),
       std::move(inference_feedback_manager), enable_zero_copy_tensor_io,
+      std::move(ignored_output_tensor_indices), memory_manager,
       diagnostic_record, std::move(get_delegate_errno));
   ABSL_RETURN_IF_ERROR(runner->InitializeZeroCopyStorage());
   if (diagnostic_record != nullptr) {

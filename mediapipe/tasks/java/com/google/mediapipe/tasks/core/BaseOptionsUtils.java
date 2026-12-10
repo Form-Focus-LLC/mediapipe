@@ -326,7 +326,8 @@ public final class BaseOptionsUtils {
             .setAcceleratorName(options.acceleratorName())
             .setAllowFp16(options.allowFp16())
             .setDisallowNnapiCpu(options.disallowNnapiCpu())
-            .setRequireFullDelegation(options.requireFullDelegation());
+            .setRequireFullDelegation(options.requireFullDelegation())
+            .setEnableZeroCopyTensorIo(options.enableZeroCopyTensorIo());
     options.cacheDir().ifPresent(nnapiBuilder::setCacheDir);
     options.modelToken().ifPresent(nnapiBuilder::setModelToken);
     accelerationBuilder.setNnapi(nnapiBuilder.build());

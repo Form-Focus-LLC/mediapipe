@@ -291,6 +291,9 @@ public abstract class BaseOptions {
       /** Fails initialization when executable compute operations fall back outside NNAPI. */
       public abstract boolean requireFullDelegation();
 
+      /** Borrows aligned MediaPipe tensors through TfLite custom allocation. */
+      public abstract boolean enableZeroCopyTensorIo();
+
       abstract Optional<String> cacheDir();
 
       abstract Optional<String> modelToken();
@@ -300,7 +303,8 @@ public abstract class BaseOptions {
       public static Builder builder() {
         return new AutoValue_BaseOptions_DelegateOptions_NnapiOptions.Builder()
             .setDisallowNnapiCpu(true)
-            .setRequireFullDelegation(true);
+            .setRequireFullDelegation(true)
+            .setEnableZeroCopyTensorIo(false);
       }
 
       /** Builder for {@link NnapiOptions}. */
@@ -313,6 +317,8 @@ public abstract class BaseOptions {
         public abstract Builder setDisallowNnapiCpu(boolean disallowNnapiCpu);
 
         public abstract Builder setRequireFullDelegation(boolean requireFullDelegation);
+
+        public abstract Builder setEnableZeroCopyTensorIo(boolean enabled);
 
         public abstract Builder setCacheDir(String cacheDir);
 

@@ -20,6 +20,20 @@ namespace mediapipe::tasks::vision::pose_landmarker {
 inline core::proto::Acceleration PoseSubtaskAcceleration(
     const core::proto::Acceleration& parent, absl::string_view model_role) {
   auto child = parent;
+  if (child.has_nnapi()) {
+    auto* nnapi = child.mutable_nnapi();
+    if (!nnapi->cache_dir().empty() && !nnapi->model_token().empty()) {
+      nnapi->set_model_token(absl::StrCat(
+          nnapi->model_token(), "_posecache_v3_", model_role, "_fp16_",
+          nnapi->allow_fp16()));
+    } else {
+      // NNAPI enables caching only when both values are present. Clear a
+      // partial parent configuration so neither embedded model can collide.
+      nnapi->clear_cache_dir();
+      nnapi->clear_model_token();
+    }
+    return child;
+  }
   if (child.has_litert() && child.litert().has_gpu()) {
     auto* gpu = child.mutable_litert()->mutable_gpu();
     if (!gpu->has_cache_options()) return child;

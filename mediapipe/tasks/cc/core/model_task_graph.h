@@ -169,7 +169,8 @@ class ModelTaskGraph : public Subgraph {
   api2::builder::GenericNode& AddInference(
       const ModelResources& model_resources,
       const proto::Acceleration& acceleration,
-      api2::builder::Graph& graph) const;
+      api2::builder::Graph& graph,
+      const std::vector<int>& ignored_output_tensor_indices = {}) const;
 
  private:
   std::vector<std::unique_ptr<ModelResources>> local_model_resources_;

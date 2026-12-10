@@ -31,4 +31,8 @@ message InferenceSubgraphOptions {
   // The unique tag to retrieve a ModelResources object from a MediaPipe
   // ModelResourcesService.
   optional string model_resources_tag = 2;
+
+  // Model output positions that should remain internal to the interpreter and
+  // not be materialized as MediaPipe tensors.
+  repeated int32 ignored_output_tensor_indices = 3 [packed = true];
 }

@@ -26,6 +26,7 @@
 #include "mediapipe/calculators/tensor/tflite_delegate_ptr.h"
 #include "mediapipe/framework/api2/packet.h"
 #include "mediapipe/framework/inference_diagnostics_service.h"
+#include "mediapipe/framework/memory_manager.h"
 #include "mediapipe/util/tflite/tflite_model_loader.h"
 #include "tflite/c/c_api_types.h"
 #include "tflite/core/api/op_resolver.h"
@@ -72,7 +73,8 @@ CreateInferenceInterpreterDelegateRunner(
     const mediapipe::InferenceCalculatorOptions::InputOutputConfig*
         input_output_config = nullptr,
     bool enable_zero_copy_tensor_io = false,
-    const InferenceRunnerDiagnosticsConfig* diagnostics_config = nullptr);
+    const InferenceRunnerDiagnosticsConfig* diagnostics_config = nullptr,
+    MemoryManager* memory_manager = nullptr);
 
 }  // namespace mediapipe
 

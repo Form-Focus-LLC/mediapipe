@@ -31,6 +31,8 @@
 #include "mediapipe/framework/calculator_framework.h"
 #include "mediapipe/framework/formats/tensor.h"
 #include "mediapipe/framework/inference_diagnostics_service.h"
+#include "mediapipe/framework/memory_manager.h"
+#include "mediapipe/framework/memory_manager_service.h"
 #include "mediapipe/framework/port/ret_check.h"
 #include "mediapipe/framework/port/status_macros.h"
 #if defined(MEDIAPIPE_ANDROID)
@@ -85,6 +87,7 @@ class InferenceCalculatorCpuImpl
   absl::StatusOr<std::vector<Tensor>> Process(
       CalculatorContext* cc, const TensorSpan& tensor_span) override;
   std::unique_ptr<InferenceRunner> inference_runner_;
+  MemoryManager* memory_manager_ = nullptr;
 };
 
 absl::Status InferenceCalculatorCpuImpl::UpdateContract(
@@ -95,11 +98,15 @@ absl::Status InferenceCalculatorCpuImpl::UpdateContract(
 
   ABSL_RETURN_IF_ERROR(TensorContractCheck(cc));
   cc->UseService(kInferenceDiagnosticsService).Optional();
+  cc->UseService(kMemoryManagerService).Optional();
 
   return absl::OkStatus();
 }
 
 absl::Status InferenceCalculatorCpuImpl::Open(CalculatorContext* cc) {
+  if (cc->Service(kMemoryManagerService).IsAvailable()) {
+    memory_manager_ = &cc->Service(kMemoryManagerService).GetObject();
+  }
   ABSL_ASSIGN_OR_RETURN(inference_runner_, CreateInferenceRunner(cc));
   return InferenceCalculatorNodeImpl::UpdateIoMapping(
       cc, inference_runner_->GetInputOutputTensorNames());
@@ -141,8 +148,10 @@ InferenceCalculatorCpuImpl::CreateInferenceRunner(CalculatorContext* cc) {
   return CreateInferenceInterpreterDelegateRunner(
       std::move(model_packet), std::move(op_resolver_packet),
       std::move(delegate), interpreter_num_threads,
-      &options.input_output_config(), /*enable_zero_copy_tensor_io=*/false,
-      &diagnostics_config);
+      &options.input_output_config(),
+      options.delegate().has_nnapi() &&
+          options.delegate().nnapi().enable_zero_copy_tensor_io(),
+      &diagnostics_config, memory_manager_);
 }
 
 absl::StatusOr<TfLiteDelegatePtr>

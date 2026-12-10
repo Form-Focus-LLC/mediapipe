@@ -178,6 +178,10 @@ message InferenceCalculatorOptions {
       // execute inside this NNAPI delegate instance; rejects zero or partial
       // delegation instead of silently falling back to CPU kernels.
       optional bool require_full_delegation = 6 [default = false];
+      // Borrows aligned MediaPipe input/output tensor storage through TfLite's
+      // custom-allocation API. This removes the runner's ordinary host copy;
+      // it does not register NNAPI shared memory or promise device zero-copy.
+      optional bool enable_zero_copy_tensor_io = 7 [default = false];
     }
     message Xnnpack {
       reserved 3;
@@ -527,6 +531,12 @@ message InferenceCalculatorOptions {
     // Defines a mapping between output tensors that should be
     // used as input tensors during the next inference invocation.
     repeated FeedbackTensorLink feedback_tensor_links = 5;
+
+    // Model output positions that the inference runner must leave in its
+    // persistent interpreter storage instead of materializing as MediaPipe
+    // tensors. The remaining outputs retain their model order. This cannot be
+    // combined with output remapping or feedback links.
+    repeated int32 ignored_output_tensor_indices = 6 [packed = true];
   }
 
   // Optionally remaps input and output tensors to align with TfLite model and
