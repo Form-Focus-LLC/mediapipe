@@ -481,6 +481,41 @@ TEST_F(InferenceCalculatorDelegateRunnnerTest,
                        HasSubstr("cannot be combined with output remapping")));
 }
 
+TEST_F(InferenceCalculatorDelegateRunnnerTest,
+       StrictGateRetainsRecordWithoutReadableOrDriverErrorText) {
+  auto resources = CreateDefaultResources();
+  MP_ASSERT_OK_AND_ASSIGN(auto model,
+                         TfLiteModelLoader::LoadFromPath(*resources,
+                                                       kFloat32ModelFile));
+  auto resolver = PacketAdopting<tflite::OpResolver>(
+      std::make_unique<
+          tflite::ops::builtin::BuiltinOpResolverWithoutDefaultDelegates>());
+  InferenceDiagnosticsCollector collector;
+  InferenceRunnerDiagnosticsConfig config;
+  config.requested_backend = "NNAPI";
+  config.node_name = "pose_landmarks_detector__inference";
+  config.selected_driver_name = "diagnostic-test-driver";
+  config.require_full_delegation = true;
+  config.collector = &collector;
+  auto runner = CreateInferenceInterpreterDelegateRunner(
+      std::move(model), std::move(resolver), /*delegate=*/nullptr,
+      /*interpreter_num_threads=*/1, /*input_output_config=*/nullptr,
+      /*enable_zero_copy_tensor_io=*/false, &config);
+  EXPECT_THAT(runner.status(),
+              StatusIs(absl::StatusCode::kFailedPrecondition,
+                       HasSubstr("[ffn_d54c3a82f60e917b]")));
+  EXPECT_THAT(std::string(runner.status().message()),
+              ::testing::Not(HasSubstr("diagnostic-test-driver")));
+  EXPECT_THAT(std::string(runner.status().message()),
+              ::testing::Not(HasSubstr("Strict full-delegation")));
+  const auto record = collector.SerializeToJson();
+  EXPECT_THAT(record, HasSubstr("diagnostic-test-driver"));
+  EXPECT_THAT(record, HasSubstr("\"require_full_delegation\":true"));
+  EXPECT_THAT(record, HasSubstr("\"full_delegation_satisfied\":false"));
+  EXPECT_THAT(record, HasSubstr("\"setup_succeeded\":false"));
+  EXPECT_THAT(record, HasSubstr("[ffn_d54c3a82f60e917b]"));
+}
+
 }  // namespace
 }  // namespace api2
 }  // namespace mediapipe

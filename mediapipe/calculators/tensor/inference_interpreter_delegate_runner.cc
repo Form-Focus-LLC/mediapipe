@@ -27,7 +27,6 @@
 #include "absl/cleanup/cleanup.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
-#include "absl/log/absl_log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
@@ -638,45 +637,19 @@ CreateInferenceInterpreterDelegateRunner(
         residual_cpu_compute_node_count;
     diagnostic_record->full_delegation_satisfied = full_delegation_satisfied;
 
-    ABSL_LOG(INFO) << "MediaPipeInferenceDiagnostics role="
-                   << diagnostic_record->model_role
-                   << " backend=" << diagnostic_record->requested_backend
-                   << " driver=" << diagnostic_record->selected_driver_name
-                   << "(" << diagnostic_record->selected_driver_type_name << ")"
-                   << " precision=" << diagnostic_record->precision
-                   << " partitions=" << delegate_partition_count
-                   << " delegated=" << delegated_node_count << "/"
-                   << original_plan.size()
-                   << " compute=" << delegated_compute_node_count << "/"
-                   << original_compute_count
-                   << " conv2d=" << delegated_conv2d_count << "/"
-                   << original_conv2d_count
-                   << " depthwiseConv2d=" << delegated_depthwise_conv2d_count
-                   << "/" << original_depthwise_conv2d_count
-                   << " residualCpu=" << residual_cpu_node_count
-                   << " residualCompute=" << residual_cpu_compute_node_count
-                   << " nnapiErrno=" << diagnostic_record->nnapi_errno;
+    // The graph-scoped record is the verification interface. Do not duplicate
+    // its model/driver details into native Logcat outside the app's boundary.
 
     if (diagnostics_config->require_full_delegation &&
         !full_delegation_satisfied) {
       const std::string gate_error = absl::StrCat(
-          "Strict full-delegation gate rejected ",
-          diagnostic_record->requested_backend,
-          " setup for role=", diagnostic_record->model_role,
-          " driver=", diagnostic_record->selected_driver_name, "(",
-          diagnostic_record->selected_driver_type_name, ")",
-          " precision=", diagnostic_record->precision,
-          " partitions=", delegate_partition_count,
-          " other_partitions=", other_delegate_partition_count,
-          " delegated_nodes=", delegated_node_count, "/", original_plan.size(),
-          " delegated_compute=", delegated_compute_node_count, "/",
-          original_compute_count, " delegated_conv2d=", delegated_conv2d_count,
-          "/", original_conv2d_count,
-          " delegated_depthwise_conv2d=", delegated_depthwise_conv2d_count, "/",
-          original_depthwise_conv2d_count,
-          " residual_cpu_nodes=", residual_cpu_node_count,
-          " residual_cpu_compute_nodes=", residual_cpu_compute_node_count,
-          " nnapi_errno=", diagnostic_record->nnapi_errno);
+          // Source-stable private diagnostic ID. Positional integer fields:
+          // partitions, foreign partitions, delegated/original compute,
+          // residual compute, errno. Keep the full structured record above.
+          "[ffn_d54c3a82f60e917b] ", delegate_partition_count, " ",
+          other_delegate_partition_count, " ", delegated_compute_node_count,
+          " ", original_compute_count, " ", residual_cpu_compute_node_count,
+          " ", diagnostic_record->nnapi_errno);
       diagnostic_record->SetLastError(gate_error);
       return absl::FailedPreconditionError(gate_error);
     }
