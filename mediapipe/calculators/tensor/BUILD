@@ -920,8 +920,31 @@ cc_library_with_tflite(
     ],
 )
 
+cc_library(
+    name = "nnapi_pose_input",
+    srcs = ["nnapi_pose_input.cc"],
+    hdrs = ["nnapi_pose_input.h"],
+    linkopts = ["-lEGL", "-lGLESv3", "-ldl"],
+    target_compatible_with = [
+        "@platforms//os:android",
+        "@platforms//cpu:arm64",
+    ],
+    visibility = ["//visibility:private"],
+    deps = [
+        "//mediapipe/framework/port:ret_check",
+        "@com_google_absl//absl/cleanup",
+        "@com_google_absl//absl/status:statusor",
+        "@litert//tflite:framework_stable",
+        "@litert//tflite/delegates/nnapi:nnapi_delegate",
+    ],
+)
+
 cc_library_with_tflite(
     name = "inference_interpreter_delegate_runner",
+    local_defines = select({
+        "//mediapipe:android_arm64": ["MEDIAPIPE_ANDROID_NNAPI_POSE_INPUT"],
+        "//conditions:default": [],
+    }),
     srcs = ["inference_interpreter_delegate_runner.cc"],
     hdrs = ["inference_interpreter_delegate_runner.h"],
     tflite_deps = [
@@ -956,7 +979,10 @@ cc_library_with_tflite(
         "@litert//tflite:string_util",
         "@litert//tflite:util",
         "@litert//tflite/core/api:op_resolver",
-    ],
+    ] + select({
+        "//mediapipe:android_arm64": [":nnapi_pose_input"],
+        "//conditions:default": [],
+    }),
 )
 
 cc_test(

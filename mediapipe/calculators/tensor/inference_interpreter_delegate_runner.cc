@@ -49,6 +49,10 @@
 #include "tflite/interpreter_builder.h"
 #include "tflite/util.h"
 
+#ifdef MEDIAPIPE_ANDROID_NNAPI_POSE_INPUT
+#include "mediapipe/calculators/tensor/nnapi_pose_input.h"
+#endif
+
 namespace mediapipe {
 
 namespace {
@@ -232,6 +236,10 @@ class InferenceInterpreterDelegateRunner : public InferenceRunner {
   // Member declaration order enforces teardown: interpreter_ is declared after
   // delegate_ and idle_storage_, so C++ destroys interpreter_ before freeing
   // custom allocations or deleting the StatefulNnApiDelegate/XNNPACK delegate.
+#ifdef MEDIAPIPE_ANDROID_NNAPI_POSE_INPUT
+  // Destroy this last. The delegate may cache executions referencing the AHB.
+  pose_pipe::Binding pose_input_;
+#endif
   TfLiteDelegatePtr delegate_;
   std::unique_ptr<void, decltype(&std::free)> idle_storage_{nullptr, &std::free};
   size_t idle_bytes_ = 0;
@@ -390,7 +398,19 @@ absl::StatusOr<std::vector<Tensor>> InferenceInterpreterDelegateRunner::Run(
   // Run inference.
   {
     MEDIAPIPE_PROFILING(CPU_TASK_INVOKE, cc);
-    const TfLiteStatus invoke_status = interpreter_->Invoke();
+    TfLiteStatus invoke_status;
+#ifdef MEDIAPIPE_ANDROID_NNAPI_POSE_INPUT
+    if (enable_zero_copy_tensor_io_ && diagnostic_record_ &&
+        diagnostic_record_->requested_backend == "NNAPI" &&
+        diagnostic_record_->model_role == "landmarks" &&
+        interpreter_->inputs().size() == 1) {
+      ABSL_ASSIGN_OR_RETURN(invoke_status,
+                            pose_input_.Invoke(*interpreter_, delegate_.get()));
+    } else
+#endif
+    {
+      invoke_status = interpreter_->Invoke();
+    }
     if (invoke_status != kTfLiteOk) {
       const int delegate_errno =
           get_delegate_errno_ ? get_delegate_errno_() : 0;

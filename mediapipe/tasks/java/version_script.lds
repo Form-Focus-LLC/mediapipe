@@ -1,6 +1,7 @@
 VERS_1.0 {
   # Export JNI and native C symbols.
   global:
+    Java_com_formfocus_pipe_Transport_*;
     Java_com_google_mediapipe_framework_AndroidAssetUtil*;
     Java_com_google_mediapipe_framework_AndroidPacketCreator*;
     Java_com_google_mediapipe_framework_Graph_nativeAddMultiStreamCallback;
