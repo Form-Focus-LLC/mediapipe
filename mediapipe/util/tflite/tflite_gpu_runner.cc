@@ -16,6 +16,12 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
+
+#if defined(__ANDROID__)
+#include <EGL/egl.h>
+#endif
 #include <memory>
 #include <utility>
 #include <vector>
@@ -257,8 +263,39 @@ absl::Status TFLiteGPURunner::InitializeOpenCL(
     env_options.serialized_binary_cache = serialized_binary_cache_;
   }
   cl::InferenceEnvironmentProperties properties;
-  ABSL_RETURN_IF_ERROR(
-      cl::NewInferenceEnvironment(env_options, &cl_environment_, &properties));
+#if defined(__ANDROID__)
+  // Init runs on the owning GL context. Never cache EGL handles globally or
+  // borrow the producer's context. Explicit AHB inputs own their native fence
+  // and must reach the import converter even on GL-sharing devices.
+  const char* route = std::getenv("FF_POSE_OPENCL_INPUT");
+  const bool imports_input =
+      route && (std::strcmp(route, "import") == 0 ||
+                std::strcmp(route, "semaphore") == 0) &&
+      input_shapes_.size() == 1 && input_shapes_[0].h == 256 &&
+      input_shapes_[0].w == 256 && input_shapes_[0].c == 3 &&
+      output_shapes_.size() == 5;
+  const EGLContext context = eglGetCurrentContext();
+  const EGLDisplay display = eglGetCurrentDisplay();
+  if (!imports_input && context != EGL_NO_CONTEXT && display != EGL_NO_DISPLAY) {
+    env_options.egl_context = context;
+    env_options.egl_display = display;
+  }
+#endif
+  // LiteRT selects a plain CL context when sharing is unavailable. If the
+  // driver advertises sharing but fails setup, retry once before the existing
+  // forced-backend error or AUTO fallback. No frame has been submitted yet.
+  auto status = cl::NewInferenceEnvironment(env_options, &cl_environment_,
+                                             &properties);
+  if (!status.ok() && env_options.IsGlAware() &&
+      properties.is_gl_sharing_supported) {
+    ABSL_LOG(WARNING) << "OpenCL EGL setup failed, retrying without sharing: "
+                      << status;
+    env_options.egl_display = EGL_NO_DISPLAY;
+    env_options.egl_context = EGL_NO_CONTEXT;
+    status = cl::NewInferenceEnvironment(env_options, &cl_environment_,
+                                         &properties);
+  }
+  ABSL_RETURN_IF_ERROR(status);
 
   if (serialized_model_.empty() &&
       opencl_init_from_serialized_model_is_forced_) {

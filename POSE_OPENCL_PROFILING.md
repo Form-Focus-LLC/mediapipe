@@ -173,3 +173,18 @@ choices with and without cache paths. Getter values alone cannot distinguish
 an omitted field. On the device, check MP.explicitSustainedLatency for each
 model on each owner. Check MP.internalOutput only for landmark runners
 when mask export is omitted.
+
+## Standard OpenCL setup on Android
+
+During runner initialization, pass the current owner's EGL display and
+context together when both are valid. Keep the explicit import and semaphore
+landmark paths on the AHardwareBuffer converter so it can consume the fence.
+If a driver advertises sharing and setup fails, retry once without EGL
+before propagating the failure to the existing backend policy.
+
+On the Pixel 6 Pro, an OpenCL LIVE_STREAM still with the standard input
+path recorded MP.eglSet, MP.sharingUnavailable and MP.explicitSustainedLatency
+for both models. Passing valid handles does not enable sharing on this
+driver. Test on hardware advertising sharing before drawing conclusions
+about interoperability or latency. When building the matching Android core,
+include AndroidPacketGetter.getBitmap(Packet) for the returned image.
