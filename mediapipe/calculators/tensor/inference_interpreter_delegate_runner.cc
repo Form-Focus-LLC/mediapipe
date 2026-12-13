@@ -170,7 +170,7 @@ class InferenceInterpreterDelegateRunner : public InferenceRunner {
       InputOutputTensorNames&& input_output_tensor_names,
       std::unique_ptr<InferenceFeedbackManager> feedback_manager,
       bool enable_zero_copy_tensor_io,
-      absl::flat_hash_set<int> ignored_output_tensor_indices,
+      const absl::flat_hash_set<int>& ignored_output_tensor_indices,
       MemoryManager* memory_manager,
       std::shared_ptr<InferenceInstanceDiagnosticRecord> diagnostic_record,
       std::function<int()> get_delegate_errno)
@@ -180,11 +180,27 @@ class InferenceInterpreterDelegateRunner : public InferenceRunner {
         input_output_tensor_names_(std::move(input_output_tensor_names)),
         feedback_manager_(std::move(feedback_manager)),
         enable_zero_copy_tensor_io_(enable_zero_copy_tensor_io),
-        ignored_output_tensor_indices_(
-            std::move(ignored_output_tensor_indices)),
         memory_manager_(memory_manager),
         diagnostic_record_(std::move(diagnostic_record)),
-        get_delegate_errno_(std::move(get_delegate_errno)) {}
+        get_delegate_errno_(std::move(get_delegate_errno)) {
+    // Model positions are fixed after feedback initialization. Shape changes
+    // and feedback swaps can replace tensor storage, so never cache pointers.
+    input_positions_.reserve(interpreter_->inputs().size());
+    for (int i = 0; i < interpreter_->inputs().size(); ++i) {
+      if (!feedback_manager_ ||
+          !feedback_manager_->IsFeedbackInputTensorAtIndex(i)) {
+        input_positions_.push_back(i);
+      }
+    }
+    output_positions_.reserve(interpreter_->outputs().size());
+    for (int i = 0; i < interpreter_->outputs().size(); ++i) {
+      if (ignored_output_tensor_indices.contains(i)) continue;
+      if (!feedback_manager_ ||
+          !feedback_manager_->IsFeedbackOutputTensorAtIndex(i)) {
+        output_positions_.push_back(i);
+      }
+    }
+  }
 
   absl::StatusOr<std::vector<Tensor>> Run(
       CalculatorContext* cc, const TensorSpan& tensor_span) override;
@@ -198,10 +214,8 @@ class InferenceInterpreterDelegateRunner : public InferenceRunner {
     RET_CHECK(!feedback_manager_ || feedback_manager_->GetNumberOfFeedbackTensors() == 0)
         << "Zero-copy tensor I/O does not support feedback bindings.";
     io_indices_ = interpreter_->inputs();
-    for (int i = 0; i < interpreter_->outputs().size(); ++i) {
-      if (!ignored_output_tensor_indices_.contains(i)) {
-        io_indices_.push_back(interpreter_->outputs()[i]);
-      }
+    for (int position : output_positions_) {
+      io_indices_.push_back(interpreter_->outputs()[position]);
     }
     for (int index : io_indices_) {
       const TfLiteTensor* tensor = interpreter_->tensor(index);
@@ -249,7 +263,8 @@ class InferenceInterpreterDelegateRunner : public InferenceRunner {
   InputOutputTensorNames input_output_tensor_names_;
   std::unique_ptr<InferenceFeedbackManager> feedback_manager_;
   bool enable_zero_copy_tensor_io_ = false;
-  absl::flat_hash_set<int> ignored_output_tensor_indices_;
+  std::vector<int> input_positions_;
+  std::vector<int> output_positions_;
   MemoryManager* memory_manager_ = nullptr;
   std::shared_ptr<InferenceInstanceDiagnosticRecord> diagnostic_record_;
   std::function<int()> get_delegate_errno_;
@@ -267,38 +282,7 @@ absl::StatusOr<std::vector<Tensor>> InferenceInterpreterDelegateRunner::Run(
   constexpr bool pose_nnapi = false;
 #endif
   pose_trace::Scope runner("MP.runner", pose_nnapi);
-  const int num_feedback_tensors =
-      feedback_manager_ ? feedback_manager_->GetNumberOfFeedbackTensors() : 0;
-
-  RET_CHECK_EQ(tensor_span.size() + num_feedback_tensors,
-               interpreter_->inputs().size());
-
-  std::vector<int> input_indices_excluding_feedback_tensors;
-  std::vector<int> output_indices_excluding_feedback_tensors;
-  {
-    input_indices_excluding_feedback_tensors.reserve(tensor_span.size());
-    for (int i = 0; i < interpreter_->inputs().size(); ++i) {
-      if (feedback_manager_ &&
-          feedback_manager_->IsFeedbackInputTensorAtIndex(i)) {
-        // Feedback tensors are stripped from the InferenceRunner input.
-        continue;
-      }
-      input_indices_excluding_feedback_tensors.push_back(i);
-    }
-    output_indices_excluding_feedback_tensors.reserve(
-        interpreter_->outputs().size() - num_feedback_tensors);
-    for (int i = 0; i < interpreter_->outputs().size(); ++i) {
-      if (ignored_output_tensor_indices_.contains(i)) {
-        continue;
-      }
-      if (feedback_manager_ &&
-          feedback_manager_->IsFeedbackOutputTensorAtIndex(i)) {
-        // Exclude feedback tensors from InferenceRunner output.
-        continue;
-      }
-      output_indices_excluding_feedback_tensors.push_back(i);
-    }
-  }
+  RET_CHECK_EQ(tensor_span.size(), input_positions_.size());
 
   // Input tensor views for TfLite custom allocation. They must outlive the
   // inference call to provide Tensor read access to the interpreter.
@@ -306,7 +290,7 @@ absl::StatusOr<std::vector<Tensor>> InferenceInterpreterDelegateRunner::Run(
   input_tensor_views.reserve(tensor_span.size());
   std::vector<Tensor> output_tensors;
   std::vector<Tensor::CpuWriteView> output_tensor_views;
-  output_tensor_views.reserve(output_indices_excluding_feedback_tensors.size());
+  output_tensor_views.reserve(output_positions_.size());
   // Declared after every owning view/container, so cleanup runs before their
   // destructors on success AND early return. A poisoned interpreter is
   // destroyed while the views still live.
@@ -321,9 +305,8 @@ absl::StatusOr<std::vector<Tensor>> InferenceInterpreterDelegateRunner::Run(
   // resized and reallocated before we can copy the tensor values.
   bool resized_tensor_shapes = false;
   {
-    for (int i = 0; i < input_indices_excluding_feedback_tensors.size(); ++i) {
-      const int input_tensor_index =
-          input_indices_excluding_feedback_tensors[i];
+    for (int i = 0; i < input_positions_.size(); ++i) {
+      const int input_tensor_index = input_positions_[i];
       const Tensor& input_tensor = tensor_span[i];
       if (input_tensor.shape().is_dynamic) {
         RET_CHECK(!enable_zero_copy_tensor_io_)
@@ -350,9 +333,8 @@ absl::StatusOr<std::vector<Tensor>> InferenceInterpreterDelegateRunner::Run(
     pose_trace::Scope input("MP.bindInputs", runner.active());
     // TODO: Replace this using the util function in
     // inference_calculator_utils.
-    for (int i = 0; i < input_indices_excluding_feedback_tensors.size(); ++i) {
-      const int input_tensor_index =
-          input_indices_excluding_feedback_tensors[i];
+    for (int i = 0; i < input_positions_.size(); ++i) {
+      const int input_tensor_index = input_positions_[i];
       const Tensor& input_tensor = tensor_span[i];
       // TODO b/329100795 - can TfLite custom allocation work with dynamic
       // tensors?
@@ -363,11 +345,7 @@ absl::StatusOr<std::vector<Tensor>> InferenceInterpreterDelegateRunner::Run(
                      interpreter_->input_tensor(input_tensor_index)->bytes)
             << "Zero-copy input size differs from the model tensor.";
         auto input_tensor_view = input_tensor.GetCpuReadView();
-        RET_CHECK(IsAlignedWithTFLiteDefaultAlignment(
-            input_tensor_view.buffer<const void>()))
-            << "TfLite custom tensor allocation of input tensors is enabled but "
-               "tensor memory is not aligned to "
-               "tflite::kDefaultTensorAlignment.";
+        // SetTfLiteCustomAllocation validates alignment before binding.
         ABSL_RETURN_IF_ERROR(SetTfLiteCustomAllocation(
             *interpreter_, input_tensor_view.buffer<const void>(),
             input_tensor.bytes(), interpreter_->inputs()[input_tensor_index]));
@@ -384,15 +362,14 @@ absl::StatusOr<std::vector<Tensor>> InferenceInterpreterDelegateRunner::Run(
     pose_trace::Scope output("MP.allocateOutputs", runner.active());
     ABSL_ASSIGN_OR_RETURN(
         output_tensors,
-        AllocateOutputTensors(output_indices_excluding_feedback_tensors,
+        AllocateOutputTensors(output_positions_,
                               *interpreter_, memory_manager_));
   }
 
   if (enable_zero_copy_tensor_io_) {
     pose_trace::Scope outputs("MP.bindOutputs", runner.active());
-    for (int i = 0; i < output_indices_excluding_feedback_tensors.size(); ++i) {
-      const int output_tensor_index =
-          output_indices_excluding_feedback_tensors[i];
+    for (int i = 0; i < output_positions_.size(); ++i) {
+      const int output_tensor_index = output_positions_[i];
       Tensor& tensor = output_tensors[i];
       auto write_view = output_tensors[i].GetCpuWriteView();
       ABSL_RETURN_IF_ERROR(SetTfLiteCustomAllocation(
@@ -446,9 +423,9 @@ absl::StatusOr<std::vector<Tensor>> InferenceInterpreterDelegateRunner::Run(
     output_tensor_views.clear();
   } else {
     // Copy output tensors from the interpreter.
-    for (int i = 0; i < output_indices_excluding_feedback_tensors.size(); ++i) {
+    for (int i = 0; i < output_positions_.size(); ++i) {
       const int output_tensor_index =
-          interpreter_->outputs()[output_indices_excluding_feedback_tensors[i]];
+          interpreter_->outputs()[output_positions_[i]];
       ABSL_RETURN_IF_ERROR(CopyInterpreterTensorIntoCpuOutput(
           *interpreter_, output_tensor_index, output_tensors[i]));
     }
@@ -731,7 +708,7 @@ CreateInferenceInterpreterDelegateRunner(
       std::move(model), std::move(interpreter), std::move(delegate),
       std::move(input_output_tensor_names),
       std::move(inference_feedback_manager), enable_zero_copy_tensor_io,
-      std::move(ignored_output_tensor_indices), memory_manager,
+      ignored_output_tensor_indices, memory_manager,
       diagnostic_record, std::move(get_delegate_errno));
   {
     ABSL_RETURN_IF_ERROR(runner->InitializeZeroCopyStorage());

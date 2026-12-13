@@ -638,10 +638,8 @@ TEST_F(InferenceFeedbackManagerTest, ShouldRunE2ESmokeTest) {
   }
 }
 
-TEST_F(InferenceFeedbackManagerTest, ShouldRunE2EWithZeroIoCopiesSmokeTest) {
-  CalculatorGraph graph;
-  CalculatorGraphConfig graph_config =
-      ParseTextProtoOrDie<CalculatorGraphConfig>(absl::StrReplaceAll(
+CalculatorGraphConfig FeedbackXnnpackConfig(bool zero_copy) {
+  return ParseTextProtoOrDie<CalculatorGraphConfig>(absl::StrReplaceAll(
           R"pb(
             input_stream: "regular_int_input"
             input_stream: "feedback_int_input"
@@ -665,7 +663,7 @@ TEST_F(InferenceFeedbackManagerTest, ShouldRunE2EWithZeroIoCopiesSmokeTest) {
                   model_path: "$model"
                   delegate {
                     xnnpack {
-                      enable_zero_copy_tensor_io: true,
+                      enable_zero_copy_tensor_io: $zero_copy,
                     }
                   }
                   input_output_config {
@@ -683,7 +681,25 @@ TEST_F(InferenceFeedbackManagerTest, ShouldRunE2EWithZeroIoCopiesSmokeTest) {
               }
             }
           )pb",
-          {{"$model", kFeedbackTestNoPassthroughModelPath}}));
+          {{"$model", kFeedbackTestNoPassthroughModelPath},
+           {"$zero_copy", zero_copy ? "true" : "false"}}));
+}
+
+// This fork restores all borrowed I/O bindings after invocation. Feedback
+// storage must survive into the next frame, so that combination is rejected.
+TEST_F(InferenceFeedbackManagerTest, RejectsFeedbackWithZeroCopyBindings) {
+  CalculatorGraph graph;
+  MP_ASSERT_OK(graph.Initialize(FeedbackXnnpackConfig(/*zero_copy=*/true)));
+  MP_ASSERT_OK(graph.StartRun({}));
+  MP_ASSERT_OK(graph.CloseAllInputStreams());
+  EXPECT_THAT(graph.WaitUntilDone(),
+              StatusIs(absl::StatusCode::kInternal,
+                       HasSubstr("Zero-copy tensor I/O does not support feedback bindings")));
+}
+
+TEST_F(InferenceFeedbackManagerTest, ReusesModelPositionsAcrossFeedbackSwaps) {
+  CalculatorGraph graph;
+  auto graph_config = FeedbackXnnpackConfig(/*zero_copy=*/false);
 
   std::vector<Packet> regular_int_output;
   AddVectorSink("regular_int_output", &graph_config, &regular_int_output);

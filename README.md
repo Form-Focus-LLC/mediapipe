@@ -25,6 +25,14 @@ MP.invoke.rgba and MP.invoke.fenced identify the
 actual input route. The completion wait includes the outstanding dependency
 and accelerator work. Never add overlapping caller and worker intervals.
 
+On the prepared NNAPI path, MP.createFence encloses eglCreateSyncKHR.
+MP.flushFence and MP.importFence cover glFlush and NNAPI event creation.
+Pair the three children within the same Android Pose.exportTensorFence
+section. Only a subsequent fenced invocation confirms the selected path.
+Interpreter runners cache model input and output positions at construction
+after feedback setup. Tensor views, handles and allocations remain scoped
+to the invocation. Never persist a borrowed tensor pointer in those lists.
+
 ### Binary-facing changes
 
 * `PoseLandmarker` accepts app-prepared CPU tensors and OpenGL shader-storage

@@ -477,7 +477,6 @@ absl::Status SubmitPreparedPoseFrame(mediapipe::android::Graph* graph,
                                      PreparedPoseSession* session, jint slot_index,
                                      int64_t timestamp_us, bool reset_tracking) {
   RET_CHECK(graph != nullptr) << "Prepared pose submission needs a live graph.";
-  RET_CHECK(session != nullptr) << "Prepared pose session is closed.";
   ABSL_ASSIGN_OR_RETURN(PreparedPoseSlot * slot,
                         PreparedPoseSlotFromHandle(
                             reinterpret_cast<jlong>(session), slot_index));

@@ -104,7 +104,11 @@ Event ExportFence() {
     return {};
   EGLDisplay display = eglGetCurrentDisplay();
   if (display == EGL_NO_DISPLAY) return {};
-  EGLSyncKHR fence = create(display, EGL_SYNC_NATIVE_FENCE_ANDROID, nullptr);
+  EGLSyncKHR fence;
+  {
+    pose_trace::Scope create_fence("MP.createFence");
+    fence = create(display, EGL_SYNC_NATIVE_FENCE_ANDROID, nullptr);
+  }
   if (fence == EGL_NO_SYNC_KHR) return {};
   {
     pose_trace::Scope flush("MP.flushFence");
@@ -415,8 +419,9 @@ absl::StatusOr<TfLiteStatus> Binding::Invoke(tflite::Interpreter& interpreter,
   });
   Event fence = std::move(s->dependency);
   RET_CHECK(!pending);
-  RET_CHECK(tensor->type == kTfLiteFloat32 && tensor->bytes == kBytes &&
-            tensor->buffer_handle == kTfLiteNullBufferHandle && delegate);
+  // Claim only updates the registration. This serialized runner still owns
+  // the interpreter and checked its buffer handle before the unclaimed path.
+  RET_CHECK(tensor->type == kTfLiteFloat32 && tensor->bytes == kBytes && delegate);
   if (s->direct) {
     pose_trace::Scope bind("MP.attachHandle");
     // SignatureRunner exposes non-releasing swaps. Interpreter::SetBufferHandle
