@@ -1,4 +1,8 @@
-# Profiling the OpenCL pose delegate
+# Archived OpenCL pose experiments
+
+These instructions apply only to revision dc13c83a6. The current Android
+AARs have no experimental tracing or input controls. See README.md for
+the pose-only model and its parity test.
 
 This branch is an Android arm64 experiment based on perf/gpu-npu-native-fence
 (cd6984a01). Build the paired AARs with the Android project's

@@ -1,7 +1,3 @@
-#include <array>
-#include <optional>
-#include "mediapipe/framework/port/pose_import.h"
-#include "mediapipe/framework/port/pose_timing.h"
 // Copyright 2022 The MediaPipe Authors.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -30,13 +26,13 @@
 #include "mediapipe/calculators/tensor/inference_io_mapper.h"
 #include "mediapipe/calculators/tensor/inference_on_disk_cache_helper.h"
 #include "mediapipe/calculators/tensor/inference_runner.h"
+#include "mediapipe/calculators/tensor/pose_gpu_model.h"
 #include "mediapipe/calculators/tensor/tensor_span.h"
 #include "mediapipe/framework/api2/packet.h"
 #include "mediapipe/framework/calculator_framework.h"
 #include "mediapipe/framework/formats/tensor.h"
 #include "mediapipe/framework/memory_manager.h"
 #include "mediapipe/framework/memory_manager_service.h"
-#include "mediapipe/framework/mediapipe_profiling.h"
 #include "mediapipe/framework/port/ret_check.h"
 #include "mediapipe/framework/port/status_macros.h"
 #include "mediapipe/gpu/gl_calculator_helper.h"
@@ -147,8 +143,6 @@ absl::Status InferenceCalculatorGlAdvancedImpl::GpuInferenceRunner::Init(
     delegate.MergeFrom(input_side_packet_delegate);
   }
 
-  ABSL_RETURN_IF_ERROR(on_disk_cache_helper_.Init(options, delegate.gpu()));
-
   return initialization_gl_context_->Run(
       [this, &cc, &delegate]() -> absl::Status {
         return InitTFLiteGPURunner(cc, delegate);
@@ -159,45 +153,19 @@ absl::StatusOr<std::vector<Tensor>>
 InferenceCalculatorGlAdvancedImpl::GpuInferenceRunner::Run(
     CalculatorContext* cc, const TensorSpan& input_tensors) {
   std::vector<Tensor> output_tensors;
-  std::array<std::optional<Tensor::CpuWriteView>, 5> output_views;
-  PoseTiming runner("MP.runner");
-  if (input_tensors.size()) runner.Counter("MP.runnerKey",TensorKey(&input_tensors[0]));
-  { PoseTiming inputs("MP.input");
   for (int i = 0; i < input_tensors.size(); ++i) {
     ABSL_RETURN_IF_ERROR(tflite_gpu_runner_->BindSSBOToInputTensor(
         input_tensors[i].GetOpenGlBufferReadView().name(), i));
   }
-  }
-  { PoseTiming outputs("MP.outputs");
   output_tensors.reserve(output_bindings_.size());
   for (const auto& binding : output_bindings_) {
     const int i = binding.model_index;
     output_tensors.emplace_back(Tensor::ElementType::kFloat32,
                                 binding.shape, memory_manager_);
-    if (tflite_gpu_runner_->UseHostPoseOutputs()) {
-      PoseTiming binding("MP.hostBind");
-      auto& output = output_tensors.back();
-      output_views[i].emplace(output.GetCpuWriteView());
-      ABSL_RETURN_IF_ERROR(tflite_gpu_runner_->BindPoseOutput(
-          output_views[i]->buffer<float>(), output.bytes(), i));
-      continue;
-    }
-    auto write_view = output_tensors.back().GetOpenGlBufferWriteView();
-    runner.Counter("MP.outputBuffer", write_view.name());
     ABSL_RETURN_IF_ERROR(tflite_gpu_runner_->BindSSBOToOutputTensor(
-        write_view.name(), i));
+        output_tensors.back().GetOpenGlBufferWriteView().name(), i));
   }
-  }
-  // Run inference.
-  {
-    PoseTiming invoke("MP.invoke");
-    MEDIAPIPE_PROFILING(GPU_TASK_INVOKE_ADVANCED, cc);
-    pose_import::Scope handoff(input_tensors.size() == 1 ? &input_tensors[0] : nullptr);
-    ABSL_RETURN_IF_ERROR(tflite_gpu_runner_->Invoke());
-    for (auto& view : output_views) view.reset();
-    if (pose_import::current && pose_import::current->fd >= 0)
-      return absl::FailedPreconditionError("Pose CL input was not consumed");
-  }
+  ABSL_RETURN_IF_ERROR(tflite_gpu_runner_->Invoke());
   return output_tensors;
 }
 
@@ -211,7 +179,39 @@ InferenceCalculatorGlAdvancedImpl::GpuInferenceRunner::InitTFLiteGPURunner(
     CalculatorContext* cc,
     const mediapipe::InferenceCalculatorOptions::Delegate& delegate) {
   ABSL_ASSIGN_OR_RETURN(model_packet_, GetModelAsPacket(cc));
-  const auto& model = *model_packet_.Get();
+  const auto& original = *model_packet_.Get();
+  const auto& config = cc->Options<InferenceCalculatorOptions>();
+  const auto& io = config.input_output_config();
+  std::vector<int> ignored(io.ignored_output_tensor_indices().begin(),
+                           io.ignored_output_tensor_indices().end());
+  auto gpu = delegate.gpu();
+  // Both GPU graphs copy their constants during initialization. The original
+  // packet remains valid for other runners. Scratch storage dies before Run.
+  flatbuffers::FlatBufferBuilder scratch;
+  std::unique_ptr<tflite::FlatBufferModel> pose_only;
+  if (ignored.size() == 1 && ignored.front() == 2 &&
+      !io.has_output_tensor_indices_map() && !io.has_output_tensor_names_map() &&
+      io.feedback_tensor_links().empty()) {
+    if (BuildPoseOnlyGpuModel(*original.GetModel(), scratch)) {
+      pose_only = tflite::FlatBufferModel::BuildFromBuffer(
+          reinterpret_cast<const char*>(scratch.GetBufferPointer()),
+          scratch.GetSize());
+    }
+    if (pose_only) {
+      // Both CL serialized models and kernels use this identity.
+      if (gpu.has_model_token()) {
+        gpu.set_model_token(gpu.model_token() + "_pose4_v1");
+      } else {
+        gpu.clear_cached_kernel_path();
+        gpu.clear_serialized_model_dir();
+      }
+      ignored.clear();  // The four stored outputs are already compact.
+    } else {
+      ABSL_LOG(WARNING) << "Pose GPU mask pruning unavailable; using internal mask storage";
+    }
+  }
+  ABSL_RETURN_IF_ERROR(on_disk_cache_helper_.Init(config, gpu));
+  const auto& model = pose_only ? *pose_only : original;
 
   bool allow_precision_loss = delegate.gpu().allow_precision_loss();
 
@@ -270,11 +270,7 @@ InferenceCalculatorGlAdvancedImpl::GpuInferenceRunner::InitTFLiteGPURunner(
                               model, op_resolver));
   }
 
-  // Validate and compact once. Bind the original model slots on every frame.
-  const auto& io = cc->Options<InferenceCalculatorOptions>().input_output_config();
   const auto shapes = tflite_gpu_runner_->GetOutputShapes();
-  std::vector<int> ignored(io.ignored_output_tensor_indices().begin(),
-                           io.ignored_output_tensor_indices().end());
   if (!ignored.empty()) {
     RET_CHECK(!io.has_output_tensor_indices_map() &&
               !io.has_output_tensor_names_map() && io.feedback_tensor_links().empty())
@@ -294,13 +290,6 @@ InferenceCalculatorGlAdvancedImpl::GpuInferenceRunner::InitTFLiteGPURunner(
     output_bindings_.push_back(
         {i, Tensor::Shape{shape.b, shape.h, shape.w, shape.c}});
   }
-  const bool explicit_policy =
-      delegate.gpu().has_allow_precision_loss() && delegate.gpu().has_usage() &&
-      options.priority1 == tflite::gpu::InferencePriority::MIN_LATENCY &&
-      options.usage == tflite::gpu::InferenceUsage::SUSTAINED_SPEED;
-  PoseTiming policy("MP.explicitSustainedLatency", explicit_policy);
-  PoseTiming internal("MP.internalOutput", !ignored.empty());
-
   if (on_disk_cache_helper_.UseSerializedModel()) {
     tflite_gpu_runner_->ForceOpenCLInitFromSerializedModel();
   }
@@ -308,6 +297,9 @@ InferenceCalculatorGlAdvancedImpl::GpuInferenceRunner::InitTFLiteGPURunner(
   ABSL_RETURN_IF_ERROR(
       on_disk_cache_helper_.ReadGpuCaches(*tflite_gpu_runner_));
   ABSL_RETURN_IF_ERROR(tflite_gpu_runner_->Build(ignored));
+  if (pose_only) {
+    ABSL_LOG(INFO) << "Pose GPU initialized with four outputs, segmentation branch removed";
+  }
   return on_disk_cache_helper_.SaveGpuCachesBasedOnBehavior(
       *tflite_gpu_runner_);
 }

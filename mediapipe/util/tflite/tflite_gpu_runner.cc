@@ -16,8 +16,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <cstdlib>
-#include <cstring>
 
 #if defined(__ANDROID__)
 #include <EGL/egl.h>
@@ -212,10 +210,6 @@ absl::Status TFLiteGPURunner::Build(const std::vector<int>& ignored_outputs) {
       continue;
     }
     ObjectDef def = GetSSBOObjectDef(output_shapes_[flow_index].c);
-    if (UseHostPoseOutputs()) {
-      def.object_type = ObjectType::CPU_MEMORY;
-      def.data_layout = DataLayout::BHWC;
-    }
     ABSL_RETURN_IF_ERROR(builder->SetOutputObjectDef(flow_index, def));
   }
 
@@ -265,18 +259,10 @@ absl::Status TFLiteGPURunner::InitializeOpenCL(
   cl::InferenceEnvironmentProperties properties;
 #if defined(__ANDROID__)
   // Init runs on the owning GL context. Never cache EGL handles globally or
-  // borrow the producer's context. Explicit AHB inputs own their native fence
-  // and must reach the import converter even on GL-sharing devices.
-  const char* route = std::getenv("FF_POSE_OPENCL_INPUT");
-  const bool imports_input =
-      route && (std::strcmp(route, "import") == 0 ||
-                std::strcmp(route, "semaphore") == 0) &&
-      input_shapes_.size() == 1 && input_shapes_[0].h == 256 &&
-      input_shapes_[0].w == 256 && input_shapes_[0].c == 3 &&
-      output_shapes_.size() == 5;
+  // borrow the producer context.
   const EGLContext context = eglGetCurrentContext();
   const EGLDisplay display = eglGetCurrentDisplay();
-  if (!imports_input && context != EGL_NO_CONTEXT && display != EGL_NO_DISPLAY) {
+  if (context != EGL_NO_CONTEXT && display != EGL_NO_DISPLAY) {
     env_options.egl_context = context;
     env_options.egl_display = display;
   }

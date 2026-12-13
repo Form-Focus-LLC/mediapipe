@@ -39,6 +39,34 @@ Explicit caller settings take precedence. Both values participate
 in cache identity for AUTO, OpenCL and OpenGL. This policy is independent
 of texture import and does not guarantee a particular arithmetic precision.
 
+### Pose-only Android GPU model
+
+When mask output is off, the pose graph passes ignored output 2 to the
+advanced GPU calculator. Before compiling either backend, the calculator
+walks back from landmarks, presence, heatmap and world landmarks, and drops
+operators used exclusively by the mask. Cache tokens get a separate
+`_pose4_v1` suffix. The original model stays available for mask requests.
+Unsupported layouts use the five-output runner with internal mask storage.
+There is no model rewrite per frame. The initialization copy is temporary
+and can increase peak memory during concurrent model creation.
+
+The Android development AARs use the owner's current EGL pair when available.
+The driver can decline sharing. No OpenCL benchmark switches, custom timing
+probes or Android LiteRT ATrace profiler remain in this build. The experiments
+are archived in `POSE_OPENCL_PROFILING.md` at revision dc13c83a6.
+
+After an Android Bazel build in a checkout named mediapipe, run the host
+parity test with g++, ffmpeg, numpy and ai-edge-litert (tested with 2.4.1).
+Use a video at least six seconds long.
+
+```sh
+python3 mediapipe/calculators/tensor/pose_gpu_model_test.py \
+  ../PoseDetectionApp/app/src/main/assets /path/to/clip.mp4
+```
+
+The test checks shapes, operator removal, output order and exact CPU values
+for the three Android assets. GPU playback validation is separate.
+
 ### Binary-facing changes
 
 * `PoseLandmarker` accepts app-prepared CPU tensors and OpenGL shader-storage

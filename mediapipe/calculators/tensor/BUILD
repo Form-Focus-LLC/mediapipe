@@ -671,10 +671,10 @@ cc_library(
 
 cc_library(
     name = "inference_calculator_gl_advanced",
-    srcs = ["inference_calculator_gl_advanced.cc"],
+    srcs = ["inference_calculator_gl_advanced.cc", "pose_gpu_model.h"],
     tags = ["nomac"],
     deps = [
-        "//mediapipe/framework/port:pose_gpu_profile",
+        "@litert//tflite/schema:schema_fbs",
         ":inference_calculator_interface",
         ":inference_io_mapper",
         ":inference_on_disk_cache_helper",
@@ -683,7 +683,6 @@ cc_library(
         "//mediapipe/framework:calculator_framework",
         "//mediapipe/framework:memory_manager",
         "//mediapipe/framework:memory_manager_service",
-        "//mediapipe/framework:mediapipe_profiling",
         "//mediapipe/framework/api2:packet",
         "//mediapipe/framework/formats:tensor",
         "//mediapipe/framework/port:ret_check",

@@ -1,0 +1,11 @@
+--- a/tflite/profiling/platform_profiler.cc
++++ b/tflite/profiling/platform_profiler.cc
+@@ -36,6 +36,7 @@
+ std::unique_ptr<tflite::Profiler> MaybeCreatePlatformProfiler() {
+ #if defined(__ANDROID__)
+-  return MaybeCreateATraceProfiler();
++  // Keep Android profiling external to this MediaPipe runtime.
++  return nullptr;
+ #elif defined(SIGNPOST_PLATFORM_PROFILER)
+   return MaybeCreateSignpostProfiler();
+ #elif defined(ENABLE_TFLITE_PERFETTO_PROFILER)

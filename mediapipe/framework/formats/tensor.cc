@@ -1,4 +1,3 @@
-#include "mediapipe/framework/port/pose_timing.h"
 // Copyright 2020 The MediaPipe Authors.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -366,7 +365,6 @@ Tensor::OpenGlBufferView Tensor::GetOpenGlBufferReadView() const {
     // If the call succeeds then AHWB -> SSBO are synchronized so any usage of
     // the SSBO is correct after this call.
     if (!InsertAhwbToSsboFence()) {
-      PoseTiming upload("MP.uploadCPU");
       glBindBuffer(GL_SHADER_STORAGE_BUFFER, opengl_buffer_);
       void* ptr =
           glMapBufferRange(GL_SHADER_STORAGE_BUFFER, 0, bytes(),
@@ -714,8 +712,6 @@ absl::Status Tensor::ReadBackGpuToCpu() const {
   // the view mutex here.
   if (valid_ & kValidOpenGlBuffer) {
     gl_context_->Run([this]() {
-      PoseTiming read("MP.readback");
-      read.Counter("MP.readBuffer", opengl_buffer_);
       glBindBuffer(GL_SHADER_STORAGE_BUFFER, opengl_buffer_);
       const void* ptr = glMapBufferRange(GL_SHADER_STORAGE_BUFFER, 0, bytes(),
                                          GL_MAP_READ_BIT);

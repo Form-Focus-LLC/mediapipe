@@ -1,4 +1,3 @@
-#include <cstdlib>
 // Copyright 2020 The MediaPipe Authors.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -71,18 +70,6 @@ class TFLiteGPURunner {
 
   absl::Status BindSSBOToInputTensor(GLuint ssbo_id, int input_id);
   absl::Status BindSSBOToOutputTensor(GLuint ssbo_id, int output_id);
-
-  // Isolated Heavy pose benchmark only. Keep normal acquisition outputs.
-  bool UseHostPoseOutputs() const {
-    static const bool host_outputs = std::getenv("FF_POSE_OPENCL_OUTPUTS") != nullptr;
-    return host_outputs && is_cl_used_ && input_shapes_.size() == 1 && output_shapes_.size() == 5 &&
-        input_shapes_[0].h == 256 && input_shapes_[0].w == 256 &&
-        input_shapes_[0].c == 3;
-  }
-
-  absl::Status BindPoseOutput(void* address, size_t size, int index) {
-    return runner_->SetOutputObject(index, CpuMemory(address, size));
-  }
 
   int inputs_size() const { return input_shapes_.size(); }
   int outputs_size() const { return output_shapes_.size(); }

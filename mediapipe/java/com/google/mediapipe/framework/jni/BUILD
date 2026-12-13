@@ -86,7 +86,6 @@ cc_library(
     }),
     visibility = ["//visibility:public"],
     deps = [
-        "//mediapipe/framework/port:pose_gpu_profile",
         ":class_registry",
         ":jni_util",
         "//mediapipe/framework:calculator_cc_proto",
