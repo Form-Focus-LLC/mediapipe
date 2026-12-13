@@ -14,6 +14,7 @@
 
 #include "mediapipe/util/tflite/tflite_gpu_runner.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <utility>
@@ -160,7 +161,7 @@ absl::StatusOr<int64_t> TFLiteGPURunner::GetOutputElements(int id) {
   }
 }
 
-absl::Status TFLiteGPURunner::Build() {
+absl::Status TFLiteGPURunner::Build(const std::vector<int>& ignored_outputs) {
   // 1. Prepare inference builder.
   std::unique_ptr<InferenceBuilder> builder;
   // By default, we try CL first & fall back to GL if that fails.
@@ -192,6 +193,18 @@ absl::Status TFLiteGPURunner::Build() {
         flow_index, GetSSBOObjectDef(input_shapes_[flow_index].c)));
   }
   for (int flow_index = 0; flow_index < output_shapes_.size(); ++flow_index) {
+    if (std::find(ignored_outputs.begin(), ignored_outputs.end(), flow_index) !=
+        ignored_outputs.end()) {
+      // OpenCL starts with matching internal/external definitions. Leaving
+      // them unchanged selects NoopTensorTie, including on cache restore.
+      // OpenGL needs an owned SSBO matching its native DHWC4 layout.
+      if (!is_cl_used_) {
+        ObjectDef internal = builder->outputs()[flow_index].object_def;
+        internal.user_provided = false;
+        ABSL_RETURN_IF_ERROR(builder->SetOutputObjectDef(flow_index, internal));
+      }
+      continue;
+    }
     ObjectDef def = GetSSBOObjectDef(output_shapes_[flow_index].c);
     if (UseHostPoseOutputs()) {
       def.object_type = ObjectType::CPU_MEMORY;

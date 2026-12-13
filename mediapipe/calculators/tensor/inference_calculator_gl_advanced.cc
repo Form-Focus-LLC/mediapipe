@@ -94,7 +94,11 @@ class InferenceCalculatorGlAdvancedImpl
     std::shared_ptr<GlContext> initialization_gl_context_;
     std::unique_ptr<tflite::gpu::TFLiteGPURunner> tflite_gpu_runner_;
 
-    std::vector<Tensor::Shape> output_shapes_;
+    struct OutputBinding {
+      int model_index;
+      Tensor::Shape shape;
+    };
+    std::vector<OutputBinding> output_bindings_;
 
     InferenceOnDiskCacheHelper on_disk_cache_helper_;
 
@@ -165,10 +169,11 @@ InferenceCalculatorGlAdvancedImpl::GpuInferenceRunner::Run(
   }
   }
   { PoseTiming outputs("MP.outputs");
-  output_tensors.reserve(output_shapes_.size());
-  for (int i = 0; i < output_shapes_.size(); ++i) {
+  output_tensors.reserve(output_bindings_.size());
+  for (const auto& binding : output_bindings_) {
+    const int i = binding.model_index;
     output_tensors.emplace_back(Tensor::ElementType::kFloat32,
-                                output_shapes_[i], memory_manager_);
+                                binding.shape, memory_manager_);
     if (tflite_gpu_runner_->UseHostPoseOutputs()) {
       PoseTiming binding("MP.hostBind");
       auto& output = output_tensors.back();
@@ -265,15 +270,36 @@ InferenceCalculatorGlAdvancedImpl::GpuInferenceRunner::InitTFLiteGPURunner(
                               model, op_resolver));
   }
 
-  // Create and bind OpenGL buffers for outputs.
-  // The buffers are created once and their ids are passed to calculator outputs
-  output_shapes_.resize(tflite_gpu_runner_->outputs_size());
-  for (int i = 0; i < tflite_gpu_runner_->outputs_size(); ++i) {
-    output_shapes_[i] = {tflite_gpu_runner_->GetOutputShapes()[i].b,
-                         tflite_gpu_runner_->GetOutputShapes()[i].h,
-                         tflite_gpu_runner_->GetOutputShapes()[i].w,
-                         tflite_gpu_runner_->GetOutputShapes()[i].c};
+  // Validate and compact once. Bind the original model slots on every frame.
+  const auto& io = cc->Options<InferenceCalculatorOptions>().input_output_config();
+  const auto shapes = tflite_gpu_runner_->GetOutputShapes();
+  std::vector<int> ignored(io.ignored_output_tensor_indices().begin(),
+                           io.ignored_output_tensor_indices().end());
+  if (!ignored.empty()) {
+    RET_CHECK(!io.has_output_tensor_indices_map() &&
+              !io.has_output_tensor_names_map() && io.feedback_tensor_links().empty())
+        << "Internal GPU outputs cannot be remapped or used for feedback";
+    RET_CHECK_LT(ignored.size(), shapes.size()) << "GPU needs a published output";
   }
+  std::vector<bool> skip(shapes.size(), false);
+  for (int index : ignored) {
+    RET_CHECK(index >= 0 && index < shapes.size() && !skip[index])
+        << "Invalid or duplicate ignored GPU output index " << index;
+    skip[index] = true;
+  }
+  output_bindings_.reserve(shapes.size() - ignored.size());
+  for (int i = 0; i < shapes.size(); ++i) {
+    if (skip[i]) continue;
+    const auto& shape = shapes[i];
+    output_bindings_.push_back(
+        {i, Tensor::Shape{shape.b, shape.h, shape.w, shape.c}});
+  }
+  const bool explicit_policy =
+      delegate.gpu().has_allow_precision_loss() && delegate.gpu().has_usage() &&
+      options.priority1 == tflite::gpu::InferencePriority::MIN_LATENCY &&
+      options.usage == tflite::gpu::InferenceUsage::SUSTAINED_SPEED;
+  PoseTiming policy("MP.explicitSustainedLatency", explicit_policy);
+  PoseTiming internal("MP.internalOutput", !ignored.empty());
 
   if (on_disk_cache_helper_.UseSerializedModel()) {
     tflite_gpu_runner_->ForceOpenCLInitFromSerializedModel();
@@ -281,7 +307,7 @@ InferenceCalculatorGlAdvancedImpl::GpuInferenceRunner::InitTFLiteGPURunner(
 
   ABSL_RETURN_IF_ERROR(
       on_disk_cache_helper_.ReadGpuCaches(*tflite_gpu_runner_));
-  ABSL_RETURN_IF_ERROR(tflite_gpu_runner_->Build());
+  ABSL_RETURN_IF_ERROR(tflite_gpu_runner_->Build(ignored));
   return on_disk_cache_helper_.SaveGpuCachesBasedOnBehavior(
       *tflite_gpu_runner_);
 }

@@ -162,7 +162,7 @@ diff --git a/tflite/delegates/gpu/cl/api.cc b/tflite/delegates/gpu/cl/api.cc
    }
  
    std::unique_ptr<TensorTie> inner_tie_;
-@@ -477,6 +572,17 @@
+@@ -477,6 +572,18 @@
    absl::Status Initialize(const std::vector<TensorTieDef>& inputs,
                            const std::vector<TensorTieDef>& outputs,
                            TensorTieFactory* factory) {
@@ -175,12 +175,13 @@ diff --git a/tflite/delegates/gpu/cl/api.cc b/tflite/delegates/gpu/cl/api.cc
 +        !std::getenv("FF_POSE_OPENCL_OUTPUTS") &&
 +        (std::strcmp(kernels, "edges") == 0 || std::strcmp(kernels, "full") == 0)) {
 +      kernel_trace_ = std::make_unique<PoseKernelTrace>(
-+          queue_->queue(), std::strcmp(kernels, "edges") == 0);
++          queue_->queue(), std::strcmp(kernels, "edges") == 0,
++          outputs[2].external_def.object_def.user_provided ? 5 : 4);
 +    }
      RETURN_IF_ERROR(LinkTensors(inputs, factory, &inputs_));
      return LinkTensors(outputs, factory, &outputs_);
    }
-@@ -536,14 +642,17 @@
+@@ -536,14 +643,17 @@
    }
  
    absl::Status Run() override {
@@ -201,7 +202,7 @@ diff --git a/tflite/delegates/gpu/cl/api.cc b/tflite/delegates/gpu/cl/api.cc
  #ifdef TFLITE_GPU_ENABLE_INVOKE_LOOP
      // TODO(b/328511338): Remove code enabled by TFLITE_GPU_ENABLE_INVOKE_LOOP
      // when Async API solution is ready to replace it.
-@@ -557,23 +666,29 @@
+@@ -557,23 +667,29 @@
  #else
      RETURN_IF_ERROR(RunWithoutExternalBufferCopy());
  #endif  // TFLITE_GPU_ENABLE_INVOKE_LOOP
@@ -237,7 +238,7 @@ diff --git a/tflite/delegates/gpu/cl/api.cc b/tflite/delegates/gpu/cl/api.cc
    }
  
    absl::Status RunWithoutExternalBufferCopy() override {
-@@ -587,8 +702,8 @@
+@@ -587,8 +703,8 @@
      // be needed if the profiling execution would produce result correctly,
      // but currently it does not, see the bug for details. Once fixed, this
      // code should be in an else clause of the above if statement.
@@ -248,7 +249,7 @@ diff --git a/tflite/delegates/gpu/cl/api.cc b/tflite/delegates/gpu/cl/api.cc
      return absl::OkStatus();
    }
  
-@@ -617,6 +732,7 @@
+@@ -617,6 +733,7 @@
  
    CLCommandQueue* queue_;
    ProfilingCommandQueue* profiling_queue_;
@@ -256,7 +257,7 @@ diff --git a/tflite/delegates/gpu/cl/api.cc b/tflite/delegates/gpu/cl/api.cc
    std::unique_ptr<InferenceContext> context_;
  #ifdef CL_DELEGATE_ALLOW_GL
    std::unique_ptr<GlInteropFabric> gl_interop_fabric_;
-@@ -933,6 +1049,10 @@
+@@ -933,6 +1050,10 @@
  
  #ifdef CL_DELEGATE_ALLOW_GL
      properties_.is_gl_sharing_supported = IsGlSharingSupported(device);
@@ -267,7 +268,7 @@ diff --git a/tflite/delegates/gpu/cl/api.cc b/tflite/delegates/gpu/cl/api.cc
      properties_.is_gl_to_cl_fast_sync_supported =
          IsClEventFromEglSyncSupported(device);
      properties_.is_cl_to_gl_fast_sync_supported =
-@@ -965,6 +1085,18 @@
+@@ -965,6 +1086,18 @@
  #endif
      }
  
@@ -393,7 +394,7 @@ diff --git a/tflite/delegates/gpu/cl/cl_command_queue.cc b/tflite/delegates/gpu/
 +  }
 +  if (publish) {
 +    export_events.Counter("MP.expectedKernels", expected_);
-+    if (invalid_ || reads_ != 5 || expected_ < 2 ||
++    if (invalid_ || reads_ != expected_reads_ || expected_ < 2 ||
 +        model_events != (edges_ ? 2 : expected_)) {
 +      PoseTiming failure("MP.invalidKernelTrace");
 +    }
@@ -672,7 +673,7 @@ diff --git a/tflite/delegates/gpu/cl/inference_context.cc b/tflite/delegates/gpu
 diff --git a/tflite/delegates/gpu/cl/cl_command_queue.h b/tflite/delegates/gpu/cl/cl_command_queue.h
 --- a/tflite/delegates/gpu/cl/cl_command_queue.h
 +++ b/tflite/delegates/gpu/cl/cl_command_queue.h
-@@ -32,6 +32,55 @@
+@@ -32,6 +32,56 @@
  namespace tflite {
  namespace gpu {
  namespace cl {
@@ -693,8 +694,8 @@ diff --git a/tflite/delegates/gpu/cl/cl_command_queue.h b/tflite/delegates/gpu/c
 +    PoseKernelTrace* previous_;
 +  };
 +
-+  explicit PoseKernelTrace(cl_command_queue queue, bool edges)
-+      : queue_(queue), edges_(edges) {}
++  PoseKernelTrace(cl_command_queue queue, bool edges, int expected_reads)
++      : queue_(queue), edges_(edges), expected_reads_(expected_reads) {}
 +  static PoseKernelTrace* Active() { return active_; }
 +  void Node(int index, int count, const char* label);
 +  void Outputs() { phase_ = 'O'; }
@@ -714,6 +715,7 @@ diff --git a/tflite/delegates/gpu/cl/cl_command_queue.h b/tflite/delegates/gpu/c
 +  Dispatch dispatches_[kLimit];
 +  cl_command_queue queue_;
 +  bool edges_;
++  int expected_reads_;
 +  unsigned calls_ = 0;
 +  int used_ = 0;
 +  int expected_ = 0;

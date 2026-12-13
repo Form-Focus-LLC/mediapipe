@@ -21,7 +21,7 @@ hardware-buffer experiments use the same Android texture input.
 
 Set FF_POSE_OPENCL_REPLAY to 1 to try recording the landmark model kernels
 once per inference context. Inputs and outputs change between calls and
-remain outside the recording. Set FF_POSE_OPENCL_OUTPUTS to 1 to bind five
+remain outside the recording. Set FF_POSE_OPENCL_OUTPUTS to 1 to bind the materialized
 CPU output views and drain the reads together. Unset these variables for
 the ordinary enqueue and read paths. Each switch is for the isolated Heavy
 pose model run. Keep them unset for acquisition-only and unrelated graphs.
@@ -81,7 +81,7 @@ Run one mode per fresh instrumentation process. Set
 Set `FF_POSE_OPENCL_KERNELS` to `full` for all model dispatches or `edges`
 for just the first and last. Leave it unset or use `off` for read clocks
 only. Both sampling modes include input and output layout kernels. Use
-the ordinary CL execution loop with five synchronous reads and disable
+the ordinary CL execution loop with synchronous reads and disable
 the TFLite profiler, command replay and grouped output experiments.
 
 The Android calculator calls `TFLiteGPURunner::Invoke`, which delegates to
@@ -133,3 +133,43 @@ Use one signed build for all interval comparisons. Compare device-clock
 gaps on sampled calls and host latency on other calls. Check ordered
 post entry. A shorter kernel span can move time ahead of the first kernel
 or into the output conversion. Keep the override confined to the isolated profiling process.
+
+## Explicit GPU policy and unused segmentation
+
+The Android pose task writes allow_precision_loss=true and
+usage=SUSTAINED_SPEED into the GPU proto before graph serialization. The
+native pose graph supplies the same policy for missing fields, then derives
+the per-model cache token. MP.explicitSustainedLatency covers runner setup
+when both fields are present and map to MIN_LATENCY and SUSTAINED_SPEED.
+It describes the requested policy, not a measurement of FP16 execution.
+
+For pose landmarks without an output mask, the Android advanced GPU
+calculator keeps output 2 in the delegate. OpenCL keeps its original
+definition so the internal tensor needs no conversion or readback.
+OpenGL owns a buffer in the backend's native layout. Both keep all five
+model outputs and bind only slots 0, 1, 3 and 4 externally. The compact
+MediaPipe vector contains landmarks, presence, heatmap and world landmarks.
+It uses the same split as the existing interpreter path. Never compact the
+indices used to bind the original model. Segmentation computation remains
+in the model, so the serialized model and its cache identity are unchanged.
+
+MP.internalOutput marks a runner with internal-only outputs. To compare
+against five external outputs, set FF_POSE_GPU_KEEP_MASK=1 before graph
+construction in a fresh profiling process. When a mask is requested all
+five outputs remain external regardless of that switch. Acquisition's
+detector model is unaffected. Do not toggle environment settings while
+other graphs are being constructed.
+
+For ungrouped Heavy landmark inference on the Pixel without GL sharing,
+expect four reads of 780, 4, 638976 and 468 bytes in compact order. The
+control also reads 262144 bytes at position 2. The four-read path has
+five layout conversions including the input. The read and output labels
+use compact indices. The full kernel count still includes the mask branch.
+
+To verify the policy, serialize TaskInfo.generateGraphConfig and reparse it
+with the pose extension registered. Check both hasUsage and
+hasAllowPrecisionLoss, as well as the two values, across all three backend
+choices with and without cache paths. Getter values alone cannot distinguish
+an omitted field. On the device, check MP.explicitSustainedLatency for each
+model on each owner. Check MP.internalOutput only for landmark runners
+when mask export is omitted.

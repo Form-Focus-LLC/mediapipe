@@ -90,7 +90,9 @@ class TFLiteGPURunner {
   absl::StatusOr<int64_t> GetInputElements(int id);
   absl::StatusOr<int64_t> GetOutputElements(int id);
 
-  absl::Status Build();
+  // An omitted output keeps its original model position and backend storage.
+  // It must not receive an external binding at Invoke.
+  absl::Status Build(const std::vector<int>& ignored_outputs = {});
   absl::Status Invoke();
 
   std::vector<BHWC> GetInputShapes() { return input_shapes_; }

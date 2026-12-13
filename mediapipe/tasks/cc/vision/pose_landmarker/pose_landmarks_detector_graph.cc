@@ -14,6 +14,7 @@ limitations under the License.
 ==============================================================================*/
 
 #include <array>
+#include <cstdlib>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -37,6 +38,7 @@ limitations under the License.
 #include "mediapipe/framework/api2/stream/image_size.h"
 #include "mediapipe/framework/api2/stream/merge.h"
 #include "mediapipe/framework/api2/stream/smoothing.h"
+#include "mediapipe/framework/calculator_base.h"
 #include "mediapipe/framework/formats/image.h"
 #include "mediapipe/framework/formats/landmark.pb.h"
 #include "mediapipe/framework/formats/rect.pb.h"
@@ -142,7 +144,7 @@ absl::Status SanityCheckOptions(
 }
 
 // Split the materialized pose outputs. When masks are disabled, inference
-// leaves segmentation output index 2 in persistent interpreter storage and the
+// leaves segmentation output index 2 in runner-owned storage and the
 // returned vector is compacted to landmarks, presence, heatmap, and world.
 void ConfigureSplitTensorVectorCalculator(
     bool segmentation_tensor_materialized,
@@ -489,8 +491,17 @@ class SinglePoseLandmarksDetectorGraph : public core::ModelTaskGraph {
     const bool interpreter_runner =
         acceleration.has_nnapi() || acceleration.has_xnnpack() ||
         acceleration.has_tflite();
+    // Only the Android advanced GPU runner supports internal-only outputs.
+    // Keep the five-output layout for legacy GPU implementations and controls.
+    bool prune_gpu_mask = false;
+#if defined(__ANDROID__)
+    prune_gpu_mask = acceleration.has_gpu() &&
+                     acceleration.gpu().use_advanced_gpu_api() &&
+                     CalculatorBaseRegistry::IsRegistered("InferenceCalculatorGlAdvanced") &&
+                     !std::getenv("FF_POSE_GPU_KEEP_MASK");
+#endif
     const bool segmentation_tensor_materialized =
-        output_segmentation_mask || !interpreter_runner ||
+        output_segmentation_mask || (!interpreter_runner && !prune_gpu_mask) ||
         (acceleration.has_nnapi() &&
          !acceleration.nnapi().enable_output_tensor_pruning());
     const std::vector<int> ignored_output_tensor_indices =

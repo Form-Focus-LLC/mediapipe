@@ -119,6 +119,7 @@ cc_library(
         "//mediapipe/calculators/util:visibility_copy_calculator",
         "//mediapipe/calculators/util:visibility_copy_calculator_cc_proto",
         "//mediapipe/calculators/util:world_landmark_projection_calculator",
+        "//mediapipe/framework:calculator_base",
         "//mediapipe/framework:subgraph",
         "//mediapipe/framework/api2:builder",
         "//mediapipe/framework/api2:port",
