@@ -1,0 +1,62 @@
+# Profiling the OpenCL pose delegate
+
+This branch is an Android arm64 experiment based on perf/gpu-npu-native-fence
+(cd6984a01). Build the paired AARs with the Android project's
+infra/tools/mediapipe/build_external_roi_aar.sh, with MEDIAPIPE_DIR set to
+this checkout. Use --output-dir outside the app's shipping dependencies.
+
+## Inputs and controls
+
+Use the pose-only profiling harness, a fresh process per playback and
+the explicit OpenCL delegate. Select the input before graph creation.
+Each worker has its own GL context, prepared session and inference runner.
+Direct RGBA is selected in the Android app. The texture control and both
+hardware-buffer experiments use the same Android texture input.
+
+| FF_POSE_OPENCL_INPUT | Prepared GPU slot | Before the CL layout conversion |
+| --- | --- | --- |
+| unset or mapped | Existing SSBO | LiteRT GL map and CL write |
+| import | External hardware buffer | Poll the native fence with a 100 ms timeout |
+| semaphore | External hardware buffer | Import the sync fd and enqueue a CL semaphore wait |
+
+Set FF_POSE_OPENCL_REPLAY to 1 to try recording the landmark model kernels
+once per inference context. Inputs and outputs change between calls and
+remain outside the recording. Set FF_POSE_OPENCL_OUTPUTS to 1 to bind five
+CPU output views and drain the reads together. Unset these variables for
+the ordinary enqueue and read paths. Each switch is for the isolated Heavy
+pose model run. Keep them unset for acquisition-only and unrelated graphs.
+
+## Implementation
+
+* mediapipe/framework/port/pose_import.h holds per-slot storage, fence
+  ownership and the scoped binding on the inference thread.
+* mediapipe/java/com/google/mediapipe/framework/jni/packet_creator_jni.cc
+  creates the GL allocation in the graph share group and exports the
+  producer fence after the app's compute shader and memory barrier.
+* mediapipe/calculators/tensor/inference_calculator_gl_advanced.cc scopes
+  the binding to the exact input tensor during Invoke. A GL name alone
+  cannot identify a slot across independent contexts.
+* third_party/litert_pose_opencl.diff patches the LiteRT dependency via
+  WORKSPACE. TwoStepTensorTie imports each slot once per converter and
+  sends it directly into the existing BHWC converter. CL retains its own
+  reference to the buffer. Plain RGBA and acquisition keep their converters.
+* mediapipe/util/tflite/tflite_gpu_runner.{h,cc} selects CPU output views
+  for the optional grouped read experiment. A completed read or queue
+  drain must precede release of those views.
+
+Compare MP.clMapIn and MP.clWrite with MP.clReady or MP.clAsync. The
+semaphore scope includes create, enqueue and release child slices. Match
+MP.submit and MP.runner using their tensor counters within one synchronous
+graph call. Record CPU running, runnable and sleeping time on the actual
+runner thread. Check the sampled frame through ordered post-processing.
+Faster submission can simply leave a longer wait for outputs.
+
+## Limits
+
+Keep this out of shipping builds. Selection is explicit for profiling.
+The experimental routes assume supported extensions and a single caller
+per leased session. The foreign packet holds the input through synchronous
+inference. Never recycle it while CL can still read it. An invalid fence,
+an interrupted graph or a failed drain invalidates that run. Tear down the
+test process before starting another trial. Production recovery, device
+qualification and cross-model validation are outside this experiment.

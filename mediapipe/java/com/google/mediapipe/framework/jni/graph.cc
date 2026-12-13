@@ -1,3 +1,4 @@
+#include "mediapipe/framework/port/pose_timing.h"
 // Copyright 2019 The MediaPipe Authors.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -104,6 +105,10 @@ class CallbackHandler {
   }
 
   void PacketListCallback(const std::vector<Packet>& packets) {
+    PoseTiming callback("MP.outputCallback");
+    if (callback.active() && !packets.empty()) {
+      callback.Counter("MP.outputUs", packets.front().Timestamp().Value());
+    }
     context_->CallbackToJava(mediapipe::java::GetJNIEnv(), java_callback_,
                              packets);
   }

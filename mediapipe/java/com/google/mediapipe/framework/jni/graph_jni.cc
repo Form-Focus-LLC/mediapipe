@@ -1,3 +1,4 @@
+#include "mediapipe/framework/port/pose_timing.h"
 // Copyright 2019 The MediaPipe Authors.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -335,6 +336,7 @@ JNIEXPORT void JNICALL GRAPH_METHOD(nativeWaitUntilGraphIdle)(JNIEnv* env,
                                                               jlong context) {
   mediapipe::android::Graph* mediapipe_graph =
       reinterpret_cast<mediapipe::android::Graph*>(context);
+  PoseTiming wait("MP.waitIdle");
   ThrowIfError(env, mediapipe_graph->WaitUntilIdle(env));
 }
 

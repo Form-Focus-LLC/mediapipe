@@ -1,3 +1,5 @@
+#include "mediapipe/framework/port/pose_import.h"
+#include "mediapipe/framework/port/pose_timing.h"
 // Copyright 2019 The MediaPipe Authors.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -350,6 +352,7 @@ constexpr jint kPreparedPoseSlotBusy = -1;
 constexpr jint kPreparedPoseSlotsExhausted = -2;
 
 struct PreparedPoseSlot {
+  pose_import::Slot imported;
   // Exactly one [1,256,256,3] FLOAT32 tensor; a vector because the graph input carries one.
   std::vector<mediapipe::Tensor> tensors;
   std::atomic<int> state{kPreparedPoseSlotFree};
@@ -458,6 +461,9 @@ absl::StatusOr<std::unique_ptr<PreparedPoseSession>> CreatePreparedPoseSession(
       // Allocates the SSBO on the graph context, whose share group includes the app context.
       auto view = slot->tensors.front().GetOpenGlBufferWriteView();
       slot->gl_buffer = static_cast<jint>(view.name());
+      RET_CHECK(slot->tensors.front().bytes() == pose_import::kBytes &&
+                slot->imported.Bind(&slot->tensors.front(), view.name()))
+          << "Prepared pose external buffer setup failed.";
       RET_CHECK(slot->gl_buffer != 0) << "Prepared pose GPU slot allocation failed.";
     }
     glFlush();
@@ -488,41 +494,59 @@ absl::Status SubmitPreparedPoseFrame(mediapipe::android::Graph* graph,
   RET_CHECK(!session->reset_stream.empty() || !reset_tracking)
       << "Stateless prepared pose session cannot reset tracking.";
   const mediapipe::Tensor& tensor = slot->tensors.front();
+  PoseTiming submitting("MP.submit");
+  submitting.Counter("MP.submitUs", timestamp_us);
+  submitting.Counter("MP.tensorKey", TensorKey(&tensor));
   if (session->gpu) {
 #if !MEDIAPIPE_DISABLE_GPU && MEDIAPIPE_OPENGL_ES_VERSION >= MEDIAPIPE_OPENGL_ES_31
     auto* resources = graph->GetGpuResources();
     RET_CHECK(resources != nullptr) << "GPU prepared pose slots need a GPU graph.";
-    // The app wrote the SSBO on the calling context; order graph reads after that write
-    // without a CPU wait.
-    GLsync producer = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
-    RET_CHECK(producer != nullptr) << "Could not fence the app pose tensor write.";
-    glFlush();
-    const absl::Status ordered =
-        resources->gl_context()->Run([producer, &tensor]() -> absl::Status {
-          glWaitSync(producer, 0, GL_TIMEOUT_IGNORED);
-          glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
-          // Re-arm: this frame's SSBO becomes the tensor's only valid representation, so no
-          // reader reuses a CPU copy taken from an earlier frame.
-          { auto view = tensor.GetOpenGlBufferWriteView(); }
-          const GLenum error = glGetError();
-          RET_CHECK(error == GL_NO_ERROR)
-              << "Could not order the prepared pose GPU slot for inference: GL error "
-              << error;
-          return absl::OkStatus();
-        });
-    glDeleteSync(producer);
-    ABSL_RETURN_IF_ERROR(ordered);
+    if (slot->imported.buffer) {
+      // This slot is GL-only for its entire lifetime. The app already issued
+      // the shader barrier. Export completion directly to the OpenCL runner.
+      PoseTiming sync("MP.orderGPU");
+      PoseTiming flush("MP.fenceFlush");
+      RET_CHECK(slot->imported.Publish()) << "Could not export pose tensor fence.";
+    } else {
+      // The app wrote the SSBO on the calling context; order graph reads after that write
+      // without a CPU wait.
+      PoseTiming sync("MP.orderGPU");
+      GLsync producer = nullptr;
+      { PoseTiming flush("MP.fenceFlush");
+      producer = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+      RET_CHECK(producer != nullptr) << "Could not fence the app pose tensor write.";
+      glFlush(); }
+      PoseTiming run("MP.glHandoff");
+      const absl::Status ordered =
+          resources->gl_context()->Run([producer, &tensor]() -> absl::Status {
+            PoseTiming waiting("MP.waitSync");
+            glWaitSync(producer, 0, GL_TIMEOUT_IGNORED);
+            glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
+            // Re-arm: this frame's SSBO becomes the tensor's only valid representation, so no
+            // reader reuses a CPU copy taken from an earlier frame.
+            { auto view = tensor.GetOpenGlBufferWriteView(); }
+            const GLenum error = glGetError();
+            RET_CHECK(error == GL_NO_ERROR)
+                << "Could not order the prepared pose GPU slot for inference: GL error "
+                << error;
+            return absl::OkStatus();
+          });
+      glDeleteSync(producer);
+      ABSL_RETURN_IF_ERROR(ordered);
+    }
 #else
     return absl::UnimplementedError("GPU prepared pose slots require OpenGL ES 3.1.");
 #endif
   } else {
     // Java filled the stable pointer. Re-arm CPU as the only valid representation so a
     // GPU-delegate reader uploads this frame instead of reusing an earlier upload.
+    PoseTiming cpu("MP.orderCPU");
     auto view = tensor.GetCpuWriteView();
   }
 
   const mediapipe::Timestamp timestamp =
       mediapipe::Timestamp::CreateNoErrorChecking(timestamp_us);
+  PoseTiming packets("MP.enqueue");
   for (const auto& [stream, packet] : session->metadata) {
     ABSL_RETURN_IF_ERROR(graph->AddPacketToInputStream(stream, packet.At(timestamp)));
   }
@@ -835,6 +859,7 @@ JNIEXPORT jboolean JNICALL PACKET_CREATOR_METHOD(nativeWriteFlatPoseResult)(
     JNIEnv* env, jclass clazz, jlong landmarks, jlong world_landmarks,
     jlong auxiliary_landmarks, jlong pose_rects, jboolean pose_detector_ran,
     jfloatArray out) {
+  PoseTiming flat("MP.flatWrite");
   if (out == nullptr || env->GetArrayLength(out) < kFlatPoseSize) {
     ThrowIfError(env, absl::InvalidArgumentError(absl::StrCat(
                           "Flat pose result needs ", kFlatPoseSize, " floats.")));

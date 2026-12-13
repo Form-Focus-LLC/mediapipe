@@ -494,3 +494,12 @@ cc_library(
     hdrs = ["compile_time_string.h"],
     deps = ["//mediapipe/framework/deps:compile_time_string"],
 )
+
+# Android pose profiling branch. Both libraries link into the same JNI DSO.
+cc_library(
+    name = "pose_gpu_profile",
+    hdrs = [
+        "pose_import.h",
+        "pose_timing.h",
+    ],
+)

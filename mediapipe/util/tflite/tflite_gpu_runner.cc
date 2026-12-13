@@ -192,8 +192,12 @@ absl::Status TFLiteGPURunner::Build() {
         flow_index, GetSSBOObjectDef(input_shapes_[flow_index].c)));
   }
   for (int flow_index = 0; flow_index < output_shapes_.size(); ++flow_index) {
-    ABSL_RETURN_IF_ERROR(builder->SetOutputObjectDef(
-        flow_index, GetSSBOObjectDef(output_shapes_[flow_index].c)));
+    ObjectDef def = GetSSBOObjectDef(output_shapes_[flow_index].c);
+    if (UseHostPoseOutputs()) {
+      def.object_type = ObjectType::CPU_MEMORY;
+      def.data_layout = DataLayout::BHWC;
+    }
+    ABSL_RETURN_IF_ERROR(builder->SetOutputObjectDef(flow_index, def));
   }
 
   // 3. Build inference runner with the created builder.

@@ -674,6 +674,7 @@ cc_library(
     srcs = ["inference_calculator_gl_advanced.cc"],
     tags = ["nomac"],
     deps = [
+        "//mediapipe/framework/port:pose_gpu_profile",
         ":inference_calculator_interface",
         ":inference_io_mapper",
         ":inference_on_disk_cache_helper",

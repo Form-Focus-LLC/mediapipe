@@ -1,3 +1,7 @@
+#include <array>
+#include <optional>
+#include "mediapipe/framework/port/pose_import.h"
+#include "mediapipe/framework/port/pose_timing.h"
 // Copyright 2022 The MediaPipe Authors.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -151,21 +155,43 @@ absl::StatusOr<std::vector<Tensor>>
 InferenceCalculatorGlAdvancedImpl::GpuInferenceRunner::Run(
     CalculatorContext* cc, const TensorSpan& input_tensors) {
   std::vector<Tensor> output_tensors;
+  std::array<std::optional<Tensor::CpuWriteView>, 5> output_views;
+  PoseTiming runner("MP.runner");
+  if (input_tensors.size()) runner.Counter("MP.runnerKey",TensorKey(&input_tensors[0]));
+  { PoseTiming inputs("MP.input");
   for (int i = 0; i < input_tensors.size(); ++i) {
     ABSL_RETURN_IF_ERROR(tflite_gpu_runner_->BindSSBOToInputTensor(
         input_tensors[i].GetOpenGlBufferReadView().name(), i));
   }
+  }
+  { PoseTiming outputs("MP.outputs");
   output_tensors.reserve(output_shapes_.size());
   for (int i = 0; i < output_shapes_.size(); ++i) {
     output_tensors.emplace_back(Tensor::ElementType::kFloat32,
                                 output_shapes_[i], memory_manager_);
+    if (tflite_gpu_runner_->UseHostPoseOutputs()) {
+      PoseTiming binding("MP.hostBind");
+      auto& output = output_tensors.back();
+      output_views[i].emplace(output.GetCpuWriteView());
+      ABSL_RETURN_IF_ERROR(tflite_gpu_runner_->BindPoseOutput(
+          output_views[i]->buffer<float>(), output.bytes(), i));
+      continue;
+    }
+    auto write_view = output_tensors.back().GetOpenGlBufferWriteView();
+    runner.Counter("MP.outputBuffer", write_view.name());
     ABSL_RETURN_IF_ERROR(tflite_gpu_runner_->BindSSBOToOutputTensor(
-        output_tensors.back().GetOpenGlBufferWriteView().name(), i));
+        write_view.name(), i));
+  }
   }
   // Run inference.
   {
+    PoseTiming invoke("MP.invoke");
     MEDIAPIPE_PROFILING(GPU_TASK_INVOKE_ADVANCED, cc);
+    pose_import::Scope handoff(input_tensors.size() == 1 ? &input_tensors[0] : nullptr);
     ABSL_RETURN_IF_ERROR(tflite_gpu_runner_->Invoke());
+    for (auto& view : output_views) view.reset();
+    if (pose_import::current && pose_import::current->fd >= 0)
+      return absl::FailedPreconditionError("Pose CL input was not consumed");
   }
   return output_tensors;
 }

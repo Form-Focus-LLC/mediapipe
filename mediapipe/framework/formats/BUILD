@@ -612,6 +612,7 @@ cc_library(
         "//mediapipe/gpu/webgpu:use_webgpu_emscripten": ["-sUSE_WEBGPU=1"],
     }),
     deps = [
+        "//mediapipe/framework/port:pose_gpu_profile",
         "//mediapipe/framework:memory_manager",
         "//mediapipe/framework:port",
         "//mediapipe/framework/deps:no_destructor",
