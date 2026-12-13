@@ -82,6 +82,9 @@ cc_library(
     name = "pose_landmarks_detector_graph",
     srcs = ["pose_landmarks_detector_graph.cc"],
     deps = [
+        ":pose_gpu_options",
+        "//mediapipe/calculators/tensor:pose_only_model",
+        "//mediapipe/tasks/cc/core/proto:external_file_cc_proto",
         ":pose_tensor_input_calculator",
         "//mediapipe/framework/formats:tensor",
         "//mediapipe/calculators/core:begin_loop_calculator",

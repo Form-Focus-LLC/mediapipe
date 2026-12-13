@@ -26,7 +26,7 @@
 #include "mediapipe/calculators/tensor/inference_io_mapper.h"
 #include "mediapipe/calculators/tensor/inference_on_disk_cache_helper.h"
 #include "mediapipe/calculators/tensor/inference_runner.h"
-#include "mediapipe/calculators/tensor/pose_gpu_model.h"
+#include "mediapipe/calculators/tensor/pose_only_model.h"
 #include "mediapipe/calculators/tensor/tensor_span.h"
 #include "mediapipe/framework/api2/packet.h"
 #include "mediapipe/framework/calculator_framework.h"
@@ -192,7 +192,7 @@ InferenceCalculatorGlAdvancedImpl::GpuInferenceRunner::InitTFLiteGPURunner(
   if (ignored.size() == 1 && ignored.front() == 2 &&
       !io.has_output_tensor_indices_map() && !io.has_output_tensor_names_map() &&
       io.feedback_tensor_links().empty()) {
-    if (BuildPoseOnlyGpuModel(*original.GetModel(), scratch)) {
+    if (BuildPoseOnlyModel(*original.GetModel(), scratch)) {
       pose_only = tflite::FlatBufferModel::BuildFromBuffer(
           reinterpret_cast<const char*>(scratch.GetBufferPointer()),
           scratch.GetSize());

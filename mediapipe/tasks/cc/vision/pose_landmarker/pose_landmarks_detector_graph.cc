@@ -14,6 +14,7 @@ limitations under the License.
 ==============================================================================*/
 
 #include <array>
+#include <memory>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -24,6 +25,7 @@ limitations under the License.
 #include "mediapipe/calculators/core/split_vector_calculator.pb.h"
 #include "mediapipe/calculators/image/warp_affine_calculator.pb.h"
 #include "mediapipe/calculators/tensor/image_to_tensor_calculator.pb.h"
+#include "mediapipe/calculators/tensor/pose_only_model.h"
 #include "mediapipe/calculators/tensor/tensors_to_landmarks_calculator.pb.h"
 #include "mediapipe/calculators/tensor/tensors_to_segmentation_calculator.pb.h"
 #include "mediapipe/calculators/util/detections_to_rects_calculator.pb.h"
@@ -49,6 +51,8 @@ limitations under the License.
 #include "mediapipe/tasks/cc/components/utils/gate.h"
 #include "mediapipe/tasks/cc/core/model_resources.h"
 #include "mediapipe/tasks/cc/core/model_task_graph.h"
+#include "mediapipe/tasks/cc/core/proto/external_file.pb.h"
+#include "mediapipe/tasks/cc/vision/pose_landmarker/pose_gpu_options.h"
 #include "mediapipe/tasks/cc/vision/pose_landmarker/proto/pose_landmarks_detector_graph_options.pb.h"
 #include "mediapipe/tasks/cc/vision/utils/image_tensor_specs.h"
 #include "mediapipe/util/graph_builder_utils.h"
@@ -332,6 +336,33 @@ class SinglePoseLandmarksDetectorGraph : public core::ModelTaskGraph {
     ABSL_ASSIGN_OR_RETURN(
         const auto* model_resources,
         CreateModelResources<PoseLandmarksDetectorGraphOptions>(sc));
+    const auto& acceleration =
+        sc->Options<PoseLandmarksDetectorGraphOptions>().base_options().acceleration();
+    bool advanced_gpu = false;
+#if defined(__ANDROID__)
+    advanced_gpu = acceleration.has_gpu() &&
+                   acceleration.gpu().use_advanced_gpu_api() &&
+                   CalculatorBaseRegistry::IsRegistered("InferenceCalculatorGlAdvanced");
+#endif
+    const bool pose_only = NeedsPoseOnlyResource(
+        acceleration, output_segmentation_mask, advanced_gpu);
+    if (pose_only) {
+      auto file = std::make_unique<core::proto::ExternalFile>();
+      {
+        flatbuffers::FlatBufferBuilder builder;
+        if (!::mediapipe::api2::BuildPoseOnlyModel(
+                *model_resources->GetTfLiteModel(), builder)) {
+          return absl::InvalidArgumentError(
+              "Cannot safely prune the pose landmark model for mask-free inference");
+        }
+        // Never pass a pointer to temporary FlatBufferBuilder storage. CPU,
+        // NNAPI and LiteRT can keep borrowing the weights across invocations.
+        file->set_file_content(builder.GetBufferPointer(), builder.GetSize());
+      }
+      ABSL_ASSIGN_OR_RETURN(
+          model_resources,
+          CreateModelResources(sc, std::move(file), "_pose4_v1"));
+    }
     Graph graph;
     const bool has_external_source_projection_rect =
         HasInput(sc->OriginalNode(), kExternalSourceProjectionRectTag);
@@ -371,7 +402,8 @@ class SinglePoseLandmarksDetectorGraph : public core::ModelTaskGraph {
             graph[Input<NormalizedRect>::Optional(kNormRectTag)],
             external_source_projection_rect, external_source_image_size,
             use_external_source_projection, external_tensors, graph,
-            output_segmentation_mask, HasOutput(sc->OriginalNode(), kPoseRectNextFrameTag)));
+            output_segmentation_mask, pose_only,
+            HasOutput(sc->OriginalNode(), kPoseRectNextFrameTag)));
     pose_landmark_detection_outs.pose_landmarks >>
         graph[Output<NormalizedLandmarkList>(kLandmarksTag)];
     pose_landmark_detection_outs.world_pose_landmarks >>
@@ -404,7 +436,7 @@ class SinglePoseLandmarksDetectorGraph : public core::ModelTaskGraph {
       std::optional<Source<std::pair<int, int>>> external_source_image_size,
       std::optional<Source<bool>> use_external_source_projection,
       std::optional<Source<std::vector<Tensor>>> external_tensors, Graph& graph,
-      bool output_segmentation_mask, bool output_next_rect) {
+      bool output_segmentation_mask, bool pose_only, bool output_next_rect) {
     ABSL_RETURN_IF_ERROR(SanityCheckOptions(subgraph_options));
 
     ABSL_ASSIGN_OR_RETURN(auto image_tensor_specs,
@@ -487,26 +519,18 @@ class SinglePoseLandmarksDetectorGraph : public core::ModelTaskGraph {
     }
 
     const auto& acceleration = subgraph_options.base_options().acceleration();
-    const bool interpreter_runner =
-        acceleration.has_nnapi() || acceleration.has_xnnpack() ||
-        acceleration.has_tflite();
-    // Only the Android advanced GPU runner can prune the pose mask branch.
-    // Keep the five-output layout for legacy GPU implementations and mask requests.
-    bool prune_gpu_mask = false;
-#if defined(__ANDROID__)
-    prune_gpu_mask = acceleration.has_gpu() &&
-                     acceleration.gpu().use_advanced_gpu_api() &&
-                     CalculatorBaseRegistry::IsRegistered("InferenceCalculatorGlAdvanced");
-#endif
+    // In a compact resource position 2 is the heatmap. Never ignore it.
+    // Only the advanced GPU runner still receives the original five slots.
     const bool segmentation_tensor_materialized =
-        output_segmentation_mask || (!interpreter_runner && !prune_gpu_mask) ||
+        output_segmentation_mask ||
         (acceleration.has_nnapi() &&
          !acceleration.nnapi().enable_output_tensor_pruning());
     const std::vector<int> ignored_output_tensor_indices =
-        segmentation_tensor_materialized ? std::vector<int>{}
-                                         : std::vector<int>{2};
+        !pose_only && !segmentation_tensor_materialized ? std::vector<int>{2}
+                                                      : std::vector<int>{};
     auto& inference = AddInference(
-        model_resources, acceleration, graph, ignored_output_tensor_indices);
+        model_resources, pose_only ? PoseOnlyAcceleration(acceleration) : acceleration,
+        graph, ignored_output_tensor_indices);
     input_tensors >> inference.In(kTensorsTag);
 
     // Split model output tensors to multiple streams.

@@ -1,7 +1,7 @@
 // Copyright 2026 The MediaPipe Authors.
 // Licensed under the Apache License, Version 2.0.
-#ifndef MEDIAPIPE_CALCULATORS_TENSOR_POSE_GPU_MODEL_H_
-#define MEDIAPIPE_CALCULATORS_TENSOR_POSE_GPU_MODEL_H_
+#ifndef MEDIAPIPE_CALCULATORS_TENSOR_POSE_ONLY_MODEL_H_
+#define MEDIAPIPE_CALCULATORS_TENSOR_POSE_ONLY_MODEL_H_
 
 #include <algorithm>
 #include <cstddef>
@@ -12,11 +12,10 @@
 
 namespace mediapipe::api2 {
 
-// Called only for the advanced GPU calculator with output 2 explicitly omitted.
-// Do not mutate the shared model packet. Unknown layouts, signature mappings,
-// external buffers and operators with possible side effects keep the original
-// graph and use the existing internal output binding.
-inline bool BuildPoseOnlyGpuModel(const tflite::Model& source,
+// Only for a mask-free pose landmark graph. Never mutate the shared model.
+// Reject unknown layouts, signatures, external buffers and possible side
+// effects before handing a four-output model to any inference backend.
+inline bool BuildPoseOnlyModel(const tflite::Model& source,
                                   flatbuffers::FlatBufferBuilder& builder) {
   if (!source.subgraphs() || source.subgraphs()->size() != 1 ||
       (source.signature_defs() && source.signature_defs()->size() != 0)) {
@@ -100,4 +99,4 @@ inline bool BuildPoseOnlyGpuModel(const tflite::Model& source,
 
 }  // namespace mediapipe::api2
 
-#endif  // MEDIAPIPE_CALCULATORS_TENSOR_POSE_GPU_MODEL_H_
+#endif  // MEDIAPIPE_CALCULATORS_TENSOR_POSE_ONLY_MODEL_H_

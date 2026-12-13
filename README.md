@@ -39,18 +39,30 @@ Explicit caller settings take precedence. Both values participate
 in cache identity for AUTO, OpenCL and OpenGL. This policy is independent
 of texture import and does not guarantee a particular arithmetic precision.
 
-### Pose-only Android GPU model
+### Mask-free pose inference on Android
 
-When mask output is off, the pose graph passes ignored output 2 to the
-advanced GPU calculator. Before compiling either backend, the calculator
-walks back from landmarks, presence, heatmap and world landmarks, and drops
-operators used exclusively by the mask. Cache tokens get a separate
-`_pose4_v1` suffix. The original model stays available for mask requests.
-Unsupported layouts use the five-output runner with internal mask storage.
-There is no model rewrite per frame. The initialization copy is temporary
-and can increase peak memory during concurrent model creation.
+With mask output disabled, the pose graph keeps landmarks, presence, the
+refinement heatmap and world landmarks. It removes operators that feed only
+the mask. Every backend uses the same dependency walk. The person detector
+is unchanged.
 
-The Android development AARs use the owner's current EGL pair when available.
+* The advanced OpenGL and OpenCL calculator prunes during GPU compilation
+  with temporary storage. Its existing unsupported-layout fallback keeps
+  the mask internal.
+* CPU, XNNPACK, NNAPI, LiteRT and the remaining runners get a four-output
+  model before interpreter creation. A graph-owned resource keeps the
+  weights valid across invocations. This retains an additional model buffer
+  per graph. The heatmap is now output 2 and must never be skipped.
+  Unsupported layouts fail at initialization to avoid running an unpruned
+  model or silently binding the wrong tensors.
+* The original model remains available for explicit segmentation requests
+  and the NNAPI diagnostic control with output pruning disabled. The app
+  enables pruning on both cached and uncached attempts.
+* Compiled landmark caches have a separate `_pose4_v1` identity. The
+  accelerator, strict delegation checks and zero-copy input policy survive
+  the change. No pruning or cache-key computation runs per frame.
+
+The Android AARs use the owner's current EGL pair when available.
 The driver can decline sharing. No OpenCL benchmark switches, custom timing
 probes or Android LiteRT ATrace profiler remain in this build. The experiments
 are archived in `POSE_OPENCL_PROFILING.md` at revision dc13c83a6.
@@ -60,11 +72,11 @@ parity test with g++, ffmpeg, numpy and ai-edge-litert (tested with 2.4.1).
 Use a video at least six seconds long.
 
 ```sh
-python3 mediapipe/calculators/tensor/pose_gpu_model_test.py \
+python3 mediapipe/calculators/tensor/pose_only_model_test.py \
   ../PoseDetectionApp/app/src/main/assets /path/to/clip.mp4
 ```
 
-The test checks shapes, operator removal, output order and exact CPU values
+The test checks shapes, operator removal, output order and exact CPU and XNNPACK values
 for the three Android assets. GPU playback validation is separate.
 
 ### Binary-facing changes

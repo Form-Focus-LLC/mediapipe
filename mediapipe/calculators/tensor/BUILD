@@ -670,11 +670,17 @@ cc_library(
 )
 
 cc_library(
+    name = "pose_only_model",
+    hdrs = ["pose_only_model.h"],
+    deps = ["@litert//tflite/schema:schema_fbs"],
+)
+
+cc_library(
     name = "inference_calculator_gl_advanced",
-    srcs = ["inference_calculator_gl_advanced.cc", "pose_gpu_model.h"],
+    srcs = ["inference_calculator_gl_advanced.cc"],
     tags = ["nomac"],
     deps = [
-        "@litert//tflite/schema:schema_fbs",
+        ":pose_only_model",
         ":inference_calculator_interface",
         ":inference_io_mapper",
         ":inference_on_disk_cache_helper",

@@ -15,6 +15,36 @@
 
 namespace mediapipe::tasks::vision::pose_landmarker {
 
+// Advanced GL/CL owns the same rewrite in its temporary compilation buffer.
+// Other runners borrow model bytes for their full lifetime. Give those runners
+// an owned four-output resource before interpreter or delegate construction.
+inline bool NeedsPoseOnlyResource(const core::proto::Acceleration& acceleration,
+                                  bool mask_requested, bool advanced_gpu) {
+  return !mask_requested && !advanced_gpu &&
+         !(acceleration.has_nnapi() &&
+           !acceleration.nnapi().enable_output_tensor_pruning());
+}
+
+// A serialized five-output model cannot serve four-output bindings. Apply this
+// only to a landmark model that was actually pruned. Leave disabled caches off.
+inline core::proto::Acceleration PoseOnlyAcceleration(
+    const core::proto::Acceleration& original) {
+  auto result = original;
+  if (result.has_nnapi() && !result.nnapi().model_token().empty()) {
+    result.mutable_nnapi()->set_model_token(
+        absl::StrCat(original.nnapi().model_token(), "_pose4_v1"));
+  } else if (result.has_gpu() && !result.gpu().model_token().empty()) {
+    result.mutable_gpu()->set_model_token(
+        absl::StrCat(original.gpu().model_token(), "_pose4_v1"));
+  } else if (result.has_litert() && result.litert().has_gpu() &&
+             !result.litert().gpu().cache_options().model_cache_key().empty()) {
+    result.mutable_litert()->mutable_gpu()->mutable_cache_options()
+        ->set_model_cache_key(absl::StrCat(
+            original.litert().gpu().cache_options().model_cache_key(), "_pose4_v1"));
+  }
+  return result;
+}
+
 // Each embedded model owns a distinct compiled cache. Copy the entire parent
 // acceleration so forced APIs, precision, usage, and cache-write policy survive
 // graph expansion. Derive from the parent every time, never an already-suffixed child.

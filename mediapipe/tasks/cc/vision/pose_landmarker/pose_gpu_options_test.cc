@@ -9,6 +9,55 @@ namespace mediapipe::tasks::vision::pose_landmarker {
 namespace {
 using Gpu = InferenceCalculatorOptions::Delegate::Gpu;
 
+TEST(PoseGpuOptionsTest, PrunesBeforeInterpreterCreationAndPreservesMaskRequests) {
+  core::proto::Acceleration cpu, xnn, nnapi, litert, gpu;
+  cpu.mutable_tflite();
+  xnn.mutable_xnnpack()->set_num_threads(2);
+  nnapi.mutable_nnapi()->set_require_full_delegation(true);
+  litert.mutable_litert()->mutable_gpu();
+  gpu.mutable_gpu();
+  for (const auto& config : {cpu, xnn, nnapi, litert, gpu}) {
+    EXPECT_TRUE(NeedsPoseOnlyResource(config, false, false));
+    EXPECT_FALSE(NeedsPoseOnlyResource(config, true, false));
+  }
+  EXPECT_FALSE(NeedsPoseOnlyResource(gpu, false, true));
+  nnapi.mutable_nnapi()->set_enable_output_tensor_pruning(false);
+  EXPECT_FALSE(NeedsPoseOnlyResource(nnapi, false, false));
+  EXPECT_EQ(PoseOnlyAcceleration(xnn).SerializeAsString(), xnn.SerializeAsString());
+}
+
+TEST(PoseGpuOptionsTest, FourOutputCacheIsDistinctAndPreservesStrictDelegation) {
+  core::proto::Acceleration parent;
+  auto* nnapi = parent.mutable_nnapi();
+  nnapi->set_cache_dir("/private/nnapi");
+  nnapi->set_model_token("driver");
+  nnapi->set_enable_zero_copy_tensor_io(true);
+  nnapi->set_disallow_nnapi_cpu(true);
+  nnapi->set_require_full_delegation(true);
+  const auto original = PoseSubtaskAcceleration(parent, "landmarks");
+  const auto compact = PoseOnlyAcceleration(original);
+  EXPECT_EQ(compact.nnapi().model_token(), original.nnapi().model_token() + "_pose4_v1");
+  EXPECT_NE(compact.nnapi().model_token(),
+            PoseSubtaskAcceleration(parent, "detector").nnapi().model_token());
+  EXPECT_TRUE(compact.nnapi().enable_zero_copy_tensor_io());
+  EXPECT_TRUE(compact.nnapi().disallow_nnapi_cpu());
+  EXPECT_TRUE(compact.nnapi().require_full_delegation());
+  EXPECT_EQ(compact.nnapi().cache_dir(), original.nnapi().cache_dir());
+  EXPECT_EQ(nnapi->model_token(), "driver");
+  nnapi->clear_model_token();
+  EXPECT_FALSE(PoseOnlyAcceleration(parent).nnapi().has_model_token());
+}
+
+TEST(PoseGpuOptionsTest, LiteRtGpuOnlyRekeysAnEnabledCache) {
+  core::proto::Acceleration parent;
+  auto* gpu = parent.mutable_litert()->mutable_gpu();
+  EXPECT_FALSE(PoseOnlyAcceleration(parent).litert().gpu().has_cache_options());
+  gpu->mutable_cache_options()->set_model_cache_key("litert");
+  EXPECT_EQ(PoseOnlyAcceleration(parent).litert().gpu().cache_options().model_cache_key(),
+            "litert_pose4_v1");
+  EXPECT_EQ(gpu->cache_options().model_cache_key(), "litert");
+}
+
 TEST(PoseGpuOptionsTest, PinsVideoDefaultsBeforeDerivingCacheTokens) {
   for (auto api : {Gpu::ANY, Gpu::OPENGL, Gpu::OPENCL}) {
     core::proto::Acceleration parent;

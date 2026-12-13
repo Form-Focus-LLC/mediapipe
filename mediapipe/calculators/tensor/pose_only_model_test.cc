@@ -1,5 +1,5 @@
 // Standalone host check using the exact schema compiled into the Android AAR.
-#include "pose_gpu_model.h"
+#include "pose_only_model.h"
 #include <cassert>
 #include <fstream>
 #include <iostream>
@@ -12,7 +12,7 @@ int main(int argc, char** argv) {
   assert(tflite::VerifyModelBuffer(v));
   const auto* source = tflite::GetModel(bytes.data());
   flatbuffers::FlatBufferBuilder builder;
-  assert(mediapipe::api2::BuildPoseOnlyGpuModel(*source, builder));
+  assert(mediapipe::api2::BuildPoseOnlyModel(*source, builder));
   auto* before = source->subgraphs()->Get(0);
   const auto* result = tflite::GetModel(builder.GetBufferPointer());
   auto* after = result->subgraphs()->Get(0);
@@ -21,7 +21,7 @@ int main(int argc, char** argv) {
     assert(after->outputs()->Get(i) == before->outputs()->Get(i < 2 ? i : i + 1));
   }
   flatbuffers::FlatBufferBuilder second;
-  assert(!mediapipe::api2::BuildPoseOnlyGpuModel(*result, second));
+  assert(!mediapipe::api2::BuildPoseOnlyModel(*result, second));
   // Reject side effects and an unexpected output layout without changing the
   // original model, which remains usable by the five-output fallback.
   std::unique_ptr<tflite::ModelT> alternate(source->UnPack());
@@ -29,7 +29,7 @@ int main(int argc, char** argv) {
   auto rejects = [&]() {
     flatbuffers::FlatBufferBuilder incoming, ignored;
     tflite::FinishModelBuffer(incoming, tflite::Model::Pack(incoming, alternate.get()));
-    assert(!mediapipe::api2::BuildPoseOnlyGpuModel(
+    assert(!mediapipe::api2::BuildPoseOnlyModel(
         *tflite::GetModel(incoming.GetBufferPointer()), ignored));
   };
   graph.tensors[graph.inputs.front()]->is_variable = true;
