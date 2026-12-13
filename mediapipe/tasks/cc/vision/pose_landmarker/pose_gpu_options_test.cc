@@ -9,6 +9,38 @@ namespace mediapipe::tasks::vision::pose_landmarker {
 namespace {
 using Gpu = InferenceCalculatorOptions::Delegate::Gpu;
 
+TEST(PoseGpuOptionsTest, PinsVideoDefaultsBeforeDerivingCacheTokens) {
+  for (auto api : {Gpu::ANY, Gpu::OPENGL, Gpu::OPENCL}) {
+    core::proto::Acceleration parent;
+    parent.mutable_gpu()->set_api(api);
+    for (const auto* role : {"detector", "landmarks"}) {
+      const auto uncached = PoseSubtaskAcceleration(parent, role);
+      EXPECT_EQ(uncached.gpu().api(), api);
+      EXPECT_TRUE(uncached.gpu().use_advanced_gpu_api());
+      EXPECT_TRUE(uncached.gpu().has_allow_precision_loss());
+      EXPECT_TRUE(uncached.gpu().allow_precision_loss());
+      EXPECT_TRUE(uncached.gpu().has_usage());
+      EXPECT_EQ(uncached.gpu().usage(), Gpu::SUSTAINED_SPEED);
+
+      auto cached = parent;
+      cached.mutable_gpu()->set_model_token("model");
+      const auto child = PoseSubtaskAcceleration(cached, role);
+      EXPECT_TRUE(child.gpu().has_allow_precision_loss());
+      EXPECT_TRUE(child.gpu().has_usage());
+      cached.mutable_gpu()->set_allow_precision_loss(true);
+      cached.mutable_gpu()->set_usage(Gpu::SUSTAINED_SPEED);
+      EXPECT_EQ(child.SerializeAsString(),
+                PoseSubtaskAcceleration(cached, role).SerializeAsString());
+      cached.mutable_gpu()->set_usage(Gpu::FAST_SINGLE_ANSWER);
+      const auto single = PoseSubtaskAcceleration(cached, role);
+      EXPECT_EQ(single.gpu().usage(), Gpu::FAST_SINGLE_ANSWER);
+      EXPECT_NE(single.gpu().model_token(), child.gpu().model_token());
+    }
+    EXPECT_FALSE(parent.gpu().has_allow_precision_loss());
+    EXPECT_FALSE(parent.gpu().has_usage());
+  }
+}
+
 TEST(PoseGpuOptionsTest, PreservesBackendAndSeparatesBothModelsAndAllApis) {
   std::set<std::string> tokens;
   for (auto api : {Gpu::ANY, Gpu::OPENGL, Gpu::OPENCL}) {

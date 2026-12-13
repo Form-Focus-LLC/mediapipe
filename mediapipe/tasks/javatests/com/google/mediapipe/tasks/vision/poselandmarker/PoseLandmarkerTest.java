@@ -24,6 +24,7 @@ import android.graphics.RectF;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import com.google.common.truth.Correspondence;
+import com.google.mediapipe.calculator.proto.InferenceCalculatorProto.InferenceCalculatorOptions.Delegate.Gpu;
 import com.google.mediapipe.framework.MediaPipeException;
 import com.google.mediapipe.framework.image.BitmapImageBuilder;
 import com.google.mediapipe.framework.image.MPImage;
@@ -32,6 +33,8 @@ import com.google.mediapipe.tasks.components.containers.NormalizedLandmark;
 import com.google.mediapipe.tasks.components.containers.NormalizedRect;
 import com.google.mediapipe.tasks.components.containers.proto.LandmarksDetectionResultProto.LandmarksDetectionResult;
 import com.google.mediapipe.tasks.core.BaseOptions;
+import com.google.mediapipe.tasks.core.BaseOptions.DelegateOptions.GpuOptions;
+import com.google.mediapipe.tasks.core.Delegate;
 import com.google.mediapipe.tasks.vision.core.ImageProcessingOptions;
 import com.google.mediapipe.tasks.vision.core.RunningMode;
 import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker.PoseLandmarkerOptions;
@@ -62,6 +65,41 @@ public class PoseLandmarkerTest {
 
   @RunWith(AndroidJUnit4.class)
   public static final class General extends PoseLandmarkerTest {
+
+    @Test
+    public void options_gpuPolicyIsExplicitOnTheWire() throws Exception {
+      for (GpuOptions.GpuBackend backend : GpuOptions.GpuBackend.values()) {
+        for (boolean cached : new boolean[] {false, true}) {
+          GpuOptions.Builder gpuOptions = GpuOptions.builder().setGpuBackend(backend);
+          if (cached) {
+            gpuOptions.setModelToken("pose").setSerializedModelDir("/cache");
+          }
+          BaseOptions base = BaseOptions.builder()
+              .setModelAssetPath(POSE_LANDMARKER_BUNDLE_ASSET_FILE)
+              .setDelegate(Delegate.GPU)
+              .setDelegateOptions(gpuOptions.build())
+              .build();
+          PoseLandmarkerOptions options = PoseLandmarkerOptions.builder()
+              .setBaseOptions(base)
+              .setRunningMode(RunningMode.VIDEO)
+              .build();
+          byte[] wire = options.convertToCalculatorOptionsProto()
+              .getExtension(PoseLandmarkerGraphOptionsProto.PoseLandmarkerGraphOptions.ext)
+              .toByteArray();
+          Gpu gpu = PoseLandmarkerGraphOptionsProto.PoseLandmarkerGraphOptions.parseFrom(wire)
+              .getBaseOptions().getAcceleration().getGpu();
+          assertThat(gpu.hasAllowPrecisionLoss()).isTrue();
+          assertThat(gpu.getAllowPrecisionLoss()).isTrue();
+          assertThat(gpu.hasUsage()).isTrue();
+          assertThat(gpu.getUsage()).isEqualTo(Gpu.InferenceUsage.SUSTAINED_SPEED);
+          assertThat(gpu.getUseAdvancedGpuApi()).isTrue();
+          assertThat(gpu.getApi().name())
+              .isEqualTo(backend == GpuOptions.GpuBackend.AUTO ? "ANY" : backend.name());
+          assertThat(gpu.hasModelToken()).isEqualTo(cached);
+          assertThat(gpu.hasSerializedModelDir()).isEqualTo(cached);
+        }
+      }
+    }
 
     @Test
     public void options_smoothingRemainsUnsetByDefault() {

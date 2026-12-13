@@ -273,6 +273,7 @@ cc_library(
     name = "pose_gpu_options",
     hdrs = ["pose_gpu_options.h"],
     deps = [
+        "//mediapipe/calculators/tensor:inference_calculator_cc_proto",
         "//mediapipe/tasks/cc/core/proto:acceleration_cc_proto",
         "@com_google_absl//absl/strings",
     ],

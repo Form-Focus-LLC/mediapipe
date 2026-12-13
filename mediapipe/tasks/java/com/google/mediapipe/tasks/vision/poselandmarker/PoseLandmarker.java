@@ -17,6 +17,7 @@ package com.google.mediapipe.tasks.vision.poselandmarker;
 import android.content.Context;
 import android.os.ParcelFileDescriptor;
 import com.google.auto.value.AutoValue;
+import com.google.mediapipe.calculator.proto.InferenceCalculatorProto.InferenceCalculatorOptions.Delegate.Gpu;
 import com.google.mediapipe.formats.proto.LandmarkProto.LandmarkList;
 import com.google.mediapipe.formats.proto.LandmarkProto.NormalizedLandmarkList;
 import com.google.mediapipe.formats.proto.RectProto;
@@ -40,6 +41,7 @@ import com.google.mediapipe.tasks.core.OutputHandler.ResultListener;
 import com.google.mediapipe.tasks.core.TaskInfo;
 import com.google.mediapipe.tasks.core.TaskOptions;
 import com.google.mediapipe.tasks.core.TaskRunner;
+import com.google.mediapipe.tasks.core.proto.AccelerationProto.Acceleration;
 import com.google.mediapipe.tasks.core.proto.BaseOptionsProto;
 import com.google.mediapipe.tasks.vision.core.BaseVisionTaskApi;
 import com.google.mediapipe.tasks.vision.core.ImageProcessingOptions;
@@ -1589,13 +1591,26 @@ public final class PoseLandmarker extends BaseVisionTaskApi {
     /** Converts a {@link PoseLandmarkerOptions} to a {@link CalculatorOptions} protobuf message. */
     @Override
     public CalculatorOptions convertToCalculatorOptionsProto() {
+      BaseOptionsProto.BaseOptions.Builder base =
+          BaseOptionsProto.BaseOptions.newBuilder()
+              .setUseStreamMode(runningMode() != RunningMode.IMAGE)
+              .mergeFrom(convertBaseOptionsToProto(baseOptions()));
+      Acceleration acceleration = base.getAcceleration();
+      if (acceleration.hasGpu()) {
+        // Serialize both policy fields before JNI, including uncached retries.
+        // Keep any explicit caller overrides, backend and cache identity.
+        Gpu.Builder gpu = acceleration.getGpu().toBuilder();
+        if (!gpu.hasAllowPrecisionLoss()) {
+          gpu.setAllowPrecisionLoss(true); // MIN_LATENCY in the advanced runner.
+        }
+        if (!gpu.hasUsage()) {
+          gpu.setUsage(Gpu.InferenceUsage.SUSTAINED_SPEED);
+        }
+        base.setAcceleration(acceleration.toBuilder().setGpu(gpu));
+      }
       PoseLandmarkerGraphOptionsProto.PoseLandmarkerGraphOptions.Builder taskOptionsBuilder =
           PoseLandmarkerGraphOptionsProto.PoseLandmarkerGraphOptions.newBuilder()
-              .setBaseOptions(
-                  BaseOptionsProto.BaseOptions.newBuilder()
-                      .setUseStreamMode(runningMode() != RunningMode.IMAGE)
-                      .mergeFrom(convertBaseOptionsToProto(baseOptions()))
-                      .build());
+              .setBaseOptions(base);
 
       // Setup PoseDetectorGraphOptions.
       PoseDetectorGraphOptionsProto.PoseDetectorGraphOptions.Builder

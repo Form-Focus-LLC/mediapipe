@@ -10,6 +10,7 @@
 
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
+#include "mediapipe/calculators/tensor/inference_calculator.pb.h"
 #include "mediapipe/tasks/cc/core/proto/acceleration.pb.h"
 
 namespace mediapipe::tasks::vision::pose_landmarker {
@@ -52,6 +53,14 @@ inline core::proto::Acceleration PoseSubtaskAcceleration(
   if (!child.has_gpu()) return child;
   auto* gpu = child.mutable_gpu();
   gpu->set_use_advanced_gpu_api(true);
+  // The Android GPU builder supplies backend and cache settings. Resolve the
+  // video policy before deriving cache identity, preserving explicit callers.
+  if (!gpu->has_allow_precision_loss()) {
+    gpu->set_allow_precision_loss(true);  // Advanced runner selects MIN_LATENCY.
+  }
+  if (!gpu->has_usage()) {
+    gpu->set_usage(InferenceCalculatorOptions::Delegate::Gpu::SUSTAINED_SPEED);
+  }
   if (!gpu->model_token().empty()) {
     gpu->set_model_token(absl::StrCat(
         gpu->model_token(), "_posecache_v2_", model_role, "_api", gpu->api(),

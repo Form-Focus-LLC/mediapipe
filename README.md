@@ -28,6 +28,17 @@ Interpreter runners cache model input and output positions at construction
 after feedback setup. Tensor views, handles and allocations remain scoped
 to the invocation. Never persist a borrowed tensor pointer in those lists.
 
+### Pose GPU runner policy
+
+Before JNI, `PoseLandmarkerOptions` writes the GPU policy into the graph
+protobuf. For both pose models, `PoseSubtaskAcceleration` also supplies
+missing fields for native callers. The policy uses `SUSTAINED_SPEED` and
+`allow_precision_loss=true`. The advanced runner maps the latter to
+`MIN_LATENCY`. These match the existing proto defaults.
+Explicit caller settings take precedence. Both values participate
+in cache identity for AUTO, OpenCL and OpenGL. This policy is independent
+of texture import and does not guarantee a particular arithmetic precision.
+
 ### Binary-facing changes
 
 * `PoseLandmarker` accepts app-prepared CPU tensors and OpenGL shader-storage
