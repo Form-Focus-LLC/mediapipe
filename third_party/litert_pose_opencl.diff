@@ -162,8 +162,29 @@ diff --git a/tflite/delegates/gpu/cl/api.cc b/tflite/delegates/gpu/cl/api.cc
    }
  
    std::unique_ptr<TensorTie> inner_tie_;
-@@ -538,12 +633,14 @@
+@@ -477,6 +572,17 @@
+   absl::Status Initialize(const std::vector<TensorTieDef>& inputs,
+                           const std::vector<TensorTieDef>& outputs,
+                           TensorTieFactory* factory) {
++    const char* kernels = std::getenv("FF_POSE_OPENCL_KERNELS");
++    const char* clocks = std::getenv("FF_POSE_OPENCL_EVENTS");
++    if (kernels && clocks && std::strcmp(clocks, "1") == 0 &&
++        inputs.size() == 1 && outputs.size() == 5 &&
++        NumElements(inputs[0].external_def) == 256 * 256 * 3 &&
++        !std::getenv("FF_POSE_OPENCL_REPLAY") &&
++        !std::getenv("FF_POSE_OPENCL_OUTPUTS") &&
++        (std::strcmp(kernels, "edges") == 0 || std::strcmp(kernels, "full") == 0)) {
++      kernel_trace_ = std::make_unique<PoseKernelTrace>(
++          queue_->queue(), std::strcmp(kernels, "edges") == 0);
++    }
+     RETURN_IF_ERROR(LinkTensors(inputs, factory, &inputs_));
+     return LinkTensors(outputs, factory, &outputs_);
+   }
+@@ -536,14 +642,17 @@
+   }
+ 
    absl::Status Run() override {
++    PoseKernelTrace::Scope sample(kernel_trace_.get());
  #ifdef CL_DELEGATE_ALLOW_GL
      if (gl_interop_fabric_) {
 -      RETURN_IF_ERROR(gl_interop_fabric_->Start());
@@ -180,7 +201,7 @@ diff --git a/tflite/delegates/gpu/cl/api.cc b/tflite/delegates/gpu/cl/api.cc
  #ifdef TFLITE_GPU_ENABLE_INVOKE_LOOP
      // TODO(b/328511338): Remove code enabled by TFLITE_GPU_ENABLE_INVOKE_LOOP
      // when Async API solution is ready to replace it.
-@@ -557,23 +654,28 @@
+@@ -557,23 +666,29 @@
  #else
      RETURN_IF_ERROR(RunWithoutExternalBufferCopy());
  #endif  // TFLITE_GPU_ENABLE_INVOKE_LOOP
@@ -211,11 +232,12 @@ diff --git a/tflite/delegates/gpu/cl/api.cc b/tflite/delegates/gpu/cl/api.cc
 -    return absl::OkStatus();
 +      { PoseTiming phase("MP.clWait"); RETURN_IF_ERROR(queue_->WaitForCompletion()); }
 +    }
++    if (copy_status.ok()) sample.Finish();
 +    return copy_status;
    }
  
    absl::Status RunWithoutExternalBufferCopy() override {
-@@ -587,8 +689,8 @@
+@@ -587,8 +702,8 @@
      // be needed if the profiling execution would produce result correctly,
      // but currently it does not, see the bug for details. Once fixed, this
      // code should be in an else clause of the above if statement.
@@ -226,7 +248,15 @@ diff --git a/tflite/delegates/gpu/cl/api.cc b/tflite/delegates/gpu/cl/api.cc
      return absl::OkStatus();
    }
  
-@@ -933,6 +1035,10 @@
+@@ -617,6 +732,7 @@
+ 
+   CLCommandQueue* queue_;
+   ProfilingCommandQueue* profiling_queue_;
++  std::unique_ptr<PoseKernelTrace> kernel_trace_;
+   std::unique_ptr<InferenceContext> context_;
+ #ifdef CL_DELEGATE_ALLOW_GL
+   std::unique_ptr<GlInteropFabric> gl_interop_fabric_;
+@@ -933,6 +1049,10 @@
  
  #ifdef CL_DELEGATE_ALLOW_GL
      properties_.is_gl_sharing_supported = IsGlSharingSupported(device);
@@ -237,7 +267,7 @@ diff --git a/tflite/delegates/gpu/cl/api.cc b/tflite/delegates/gpu/cl/api.cc
      properties_.is_gl_to_cl_fast_sync_supported =
          IsClEventFromEglSyncSupported(device);
      properties_.is_cl_to_gl_fast_sync_supported =
-@@ -965,6 +1071,18 @@
+@@ -965,6 +1085,18 @@
  #endif
      }
  
@@ -259,13 +289,141 @@ diff --git a/tflite/delegates/gpu/cl/api.cc b/tflite/delegates/gpu/cl/api.cc
 diff --git a/tflite/delegates/gpu/cl/cl_command_queue.cc b/tflite/delegates/gpu/cl/cl_command_queue.cc
 --- a/tflite/delegates/gpu/cl/cl_command_queue.cc
 +++ b/tflite/delegates/gpu/cl/cl_command_queue.cc
-@@ -1,3 +1,5 @@
+@@ -1,3 +1,6 @@
++#include <cstdio>
 +#include <cstdlib>
 +#include "mediapipe/framework/port/pose_timing.h"
  /* Copyright 2019 The TensorFlow Authors. All Rights Reserved.
  
  Licensed under the Apache License, Version 2.0 (the "License");
-@@ -150,12 +152,52 @@
+@@ -31,6 +34,109 @@
+ namespace tflite {
+ namespace gpu {
+ namespace cl {
++
++thread_local PoseKernelTrace* PoseKernelTrace::active_ = nullptr;
++
++PoseKernelTrace::Scope::Scope(PoseKernelTrace* recorder)
++    : previous_(active_) {
++  // Sample whole calls. No profiling queue, replay, marker or extra wait.
++  active_ = recorder && (recorder->calls_++ % 8 == 0) ? recorder : nullptr;
++}
++
++void PoseKernelTrace::Scope::Finish() {
++  if (active_) active_->Drain(true);
++  active_ = nullptr;
++}
++
++PoseKernelTrace::Scope::~Scope() {
++  if (active_) active_->Drain(false);
++  active_ = previous_;
++}
++
++void PoseKernelTrace::Node(int index, int count, const char* label) {
++  expected_ = count;
++  node_ = index;
++  label_ = label;
++  phase_ = 'M';
++}
++
++CLEvent* PoseKernelTrace::DispatchEvent(cl_command_queue queue) {
++  if (queue != queue_ || used_ == kLimit) {
++    invalid_ = true;
++    return nullptr;
++  }
++  if (edges_ && phase_ == 'M' && node_ != 0 && node_ + 1 != expected_) {
++    return nullptr;
++  }
++  Dispatch& slot = dispatches_[used_++];
++  slot.phase = phase_;
++  slot.index = phase_ == 'M' ? node_ : reads_;
++  slot.name = phase_ == 'M' ? label_ : "layout";
++  return &slot.event;
++}
++
++namespace {
++// ATrace names are bounded. Raw device timestamps stay on the same clock
++// as the read event. The host slice is metadata, never a kernel duration.
++void PoseClock(char phase, int index, cl_ulong q, cl_ulong submit,
++               cl_ulong start, cl_ulong end, const char* name) {
++  char text[124];
++  std::snprintf(text, sizeof(text), "K/%c/%d/%llu/%llu/%llu/%llu/%.32s",
++                phase, index, static_cast<unsigned long long>(q),
++                static_cast<unsigned long long>(submit),
++                static_cast<unsigned long long>(start),
++                static_cast<unsigned long long>(end), name);
++  for (char* p = text; *p; ++p) {
++    if (*p == '|' || *p == '\n' || *p == '\r') *p = '_';
++  }
++  PoseTiming marker(text);
++}
++}  // namespace
++
++void PoseKernelTrace::Read(cl_command_queue queue, cl_ulong q, cl_ulong submit,
++                           cl_ulong start, cl_ulong end) {
++  if (queue != queue_) invalid_ = true;
++  PoseClock('R', reads_++, q, submit, start, end, "read");
++}
++
++void PoseKernelTrace::Drain(bool publish) {
++  PoseTiming export_events("MP.kernelExport", publish);
++  int model_events = 0;
++  for (int i = 0; i < used_; ++i) {
++    Dispatch& slot = dispatches_[i];
++    const cl_event event = slot.event.event();
++    if (slot.phase == 'M') ++model_events;
++    if (publish) {
++      auto query = [event](cl_profiling_info field, cl_ulong* value) {
++        return event && clGetEventProfilingInfo(
++            event, field, sizeof(cl_ulong), value, nullptr) == CL_SUCCESS;
++      };
++      cl_ulong q, submit, start, end;
++      if (query(CL_PROFILING_COMMAND_QUEUED, &q) &&
++          query(CL_PROFILING_COMMAND_SUBMIT, &submit) &&
++          query(CL_PROFILING_COMMAND_START, &start) &&
++          query(CL_PROFILING_COMMAND_END, &end) &&
++          q > 0 && q <= submit && submit <= start && start <= end) {
++        PoseClock(slot.phase, slot.index, q, submit, start, end, slot.name);
++      } else {
++        invalid_ = true;
++      }
++    }
++    // CLEvent owns exactly one reference, including on early returns.
++    slot.event = CLEvent();
++  }
++  if (publish) {
++    export_events.Counter("MP.expectedKernels", expected_);
++    if (invalid_ || reads_ != 5 || expected_ < 2 ||
++        model_events != (edges_ ? 2 : expected_)) {
++      PoseTiming failure("MP.invalidKernelTrace");
++    }
++  }
++  reads_ = used_ = expected_ = 0;
++  phase_ = 'I';
++  invalid_ = false;
++  label_ = nullptr;
++}
+ 
+ CLCommandQueue::CLCommandQueue(cl_command_queue queue, bool has_ownership)
+     : queue_(queue), has_ownership_(has_ownership) {}
+@@ -68,11 +174,14 @@
+     local[i] = work_group_size[i];
+     global[i] = work_groups_count[i] * work_group_size[i];
+   }
+-  cl_event resulting_event;
++  if (!event && PoseKernelTrace::Active()) {
++    event = PoseKernelTrace::Active()->DispatchEvent(queue_);
++  }
++  cl_event resulting_event = nullptr;
+   const int error_code = clEnqueueNDRangeKernel(
+       queue_, kernel.kernel(), 3, nullptr, global.data(), local.data(), 0,
+       nullptr, event ? &resulting_event : nullptr);
+-  if (event) {
++  if (event && error_code == CL_SUCCESS) {
+     *event = CLEvent(resulting_event);
+   }
+   if (error_code != CL_SUCCESS) {
+@@ -150,12 +259,55 @@
    return absl::OkStatus();
  }
  
@@ -306,6 +464,9 @@ diff --git a/tflite/delegates/gpu/cl/cl_command_queue.cc b/tflite/delegates/gpu/
 +                    query(CL_PROFILING_COMMAND_END, &end) &&
 +                    q > 0 && q <= sub && sub <= start && start <= end;
 +    if (ok) {
++      if (PoseKernelTrace::Active()) {
++        PoseKernelTrace::Active()->Read(queue_, q, sub, start, end);
++      }
 +      timing.Counter("MP.queueNs", sub - q);
 +      timing.Counter("MP.pendingNs", start - sub);
 +      timing.Counter("MP.transferNs", end - start);
@@ -320,7 +481,7 @@ diff --git a/tflite/delegates/gpu/cl/cl_command_queue.cc b/tflite/delegates/gpu/
    if (error_code != CL_SUCCESS) {
      return absl::UnknownError(
          absl::StrCat("Failed to read data from GPU (clEnqueueReadBuffer) - ",
-@@ -338,7 +380,9 @@
+@@ -338,7 +490,9 @@
                                    CLCommandQueue* result) {
    int error_code;
    cl_command_queue queue =
@@ -450,7 +611,7 @@ diff --git a/tflite/delegates/gpu/cl/inference_context.cc b/tflite/delegates/gpu
  }
  
  absl::Status InferenceContext::InitFromGraphWithTransforms(
-@@ -866,20 +885,22 @@
+@@ -866,20 +885,25 @@
  
  absl::Status InferenceContext::AddToQueue(CLCommandQueue* queue) {
    if (recordable_queue_ && recordable_queue_->IsSupported()) {
@@ -473,6 +634,76 @@ diff --git a/tflite/delegates/gpu/cl/inference_context.cc b/tflite/delegates/gpu
 +    std::optional<PoseTiming> phases;
      for (auto& node : nodes_) {
 +      if ((counter % 32) == 0) phases.emplace("MP.clGroup32");
++      if (PoseKernelTrace::Active()) {
++        PoseKernelTrace::Active()->Node(counter, nodes_.size(), node.name.c_str());
++      }
        RETURN_IF_ERROR(node.cl_operation.AddToQueue(queue));
        counter++;
        if (execution_hints_.flush_periodically &&
+@@ -888,6 +912,7 @@
+       }
+     }
+   }
++  if (PoseKernelTrace::Active()) PoseKernelTrace::Active()->Outputs();
+   if (execution_hints_.need_flush) {
+     clFlush(queue->queue());
+   }
+diff --git a/tflite/delegates/gpu/cl/cl_command_queue.h b/tflite/delegates/gpu/cl/cl_command_queue.h
+--- a/tflite/delegates/gpu/cl/cl_command_queue.h
++++ b/tflite/delegates/gpu/cl/cl_command_queue.h
+@@ -32,6 +32,55 @@
+ namespace tflite {
+ namespace gpu {
+ namespace cl {
++
++// One preallocated recorder per isolated landmark runner. Its scope is
++// synchronous, including input/output conversions on the same CL queue.
++class PoseKernelTrace {
++ public:
++  class Scope {
++   public:
++    explicit Scope(PoseKernelTrace* recorder);
++    Scope(const Scope&) = delete;
++    Scope& operator=(const Scope&) = delete;
++    ~Scope();
++    void Finish();
++
++   private:
++    PoseKernelTrace* previous_;
++  };
++
++  explicit PoseKernelTrace(cl_command_queue queue, bool edges)
++      : queue_(queue), edges_(edges) {}
++  static PoseKernelTrace* Active() { return active_; }
++  void Node(int index, int count, const char* label);
++  void Outputs() { phase_ = 'O'; }
++  CLEvent* DispatchEvent(cl_command_queue queue);
++  void Read(cl_command_queue queue, cl_ulong queued, cl_ulong submitted,
++            cl_ulong start, cl_ulong end);
++
++ private:
++  struct Dispatch {
++    CLEvent event;
++    const char* name;
++    int index;
++    char phase;
++  };
++  static thread_local PoseKernelTrace* active_;
++  static constexpr int kLimit = 512;
++  Dispatch dispatches_[kLimit];
++  cl_command_queue queue_;
++  bool edges_;
++  unsigned calls_ = 0;
++  int used_ = 0;
++  int expected_ = 0;
++  int node_ = 0;
++  int reads_ = 0;
++  char phase_ = 'I';
++  const char* label_ = nullptr;
++  bool invalid_ = false;
++
++  void Drain(bool publish);
++};
+ 
+ // A wrapper around opencl command queue
+ class CLCommandQueue {

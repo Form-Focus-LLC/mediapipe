@@ -73,3 +73,46 @@ device clock. MP.outputBytes identifies the read size. Reject missing
 events and MP.invalidClock. No additional model execution or GPU wait
 is issued. Keep the switch identical for both sides of a comparison.
 The events do not identify which earlier graph or kernel delayed a read.
+
+## Live kernel timing
+
+Run one mode per fresh instrumentation process. Set
+`FF_POSE_OPENCL_EVENTS=1` in all runs for comparable blocking read clocks.
+Set `FF_POSE_OPENCL_KERNELS` to `full` for all model dispatches or `edges`
+for just the first and last. Leave it unset or use `off` for read clocks
+only. Both sampling modes include input and output layout kernels. Use
+the ordinary CL execution loop with five synchronous reads and disable
+the TFLite profiler, command replay and grouped output experiments.
+
+The Android calculator calls `TFLiteGPURunner::Invoke`, which delegates to
+`runner_->Run()`. The profiling changes are applied to the LiteRT sources
+by `third_party/litert_pose_opencl.diff`. Paths below are relative to
+`tflite/delegates/gpu/cl` in the external LiteRT repository.
+
+* `api.cc` arms the recorder for one out of eight calls on each eligible
+  runner. The scope also covers input and output conversions.
+* `inference_context.cc` sets the index and name from each CL node in
+  `InferenceContext::AddToQueue`. These are compiled operations and may
+  include multiple fused model layers.
+* `cl_command_queue.h` and `cl_command_queue.cc` capture events on the actual
+  clEnqueueNDRangeKernel calls. A runner preallocates 512 slots once.
+  Only the active thread and its own CL queue can supply samples. Return
+  paths release event references even when the graph fails. The normal
+  blocking reads provide completion. There is no second model execution,
+  additional clFinish or per-dispatch wait.
+
+`K/phase/index/queued/submitted/start/end/name` is metadata in an Android
+trace section. Phase I or O denotes a layout conversion, M a model node,
+and R a blocking read. Index is the zero-based model position for M and
+the associated read index for O or R. Labels are truncated to 32 bytes.
+The four timestamps are device nanoseconds. The host timestamp identifies
+the containing Invoke. The host section duration does not measure GPU work.
+Do not subtract host and device clock values. Collect the intervals on the
+same device clock and intersect kernel start-to-end with read queued-to-submit.
+Use unions to avoid double counting. Gaps cannot establish device idleness.
+
+Reject missing read clocks, MP.invalidClock, MP.invalidKernelTrace,
+incomplete model indices, trace loss or a mismatch with MP.expectedKernels.
+MP.kernelExport times the post-read query and release loop. Event collection
+can change scheduling and driver behavior. Compare sampled and unsampled
+calls with the same binary before interpreting short intervals.
