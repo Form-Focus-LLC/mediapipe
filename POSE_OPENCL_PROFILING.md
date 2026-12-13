@@ -116,3 +116,20 @@ incomplete model indices, trace loss or a mismatch with MP.expectedKernels.
 MP.kernelExport times the post-read query and release loop. Event collection
 can change scheduling and driver behavior. Compare sampled and unsampled
 calls with the same binary before interpreting short intervals.
+
+## Mali flush interval control
+
+For the 214-dispatch Heavy landmark model only, set
+`FF_POSE_OPENCL_FLUSH` before graph initialization. The default keeps
+LiteRT's Mali policy. The test runner uses `24` for that control, `48`
+for a longer interval and `end` to omit the intermediate flushes. All
+variants keep LiteRT's final flush, original queue and output dependencies.
+They apply only when the device originally requested a periodic flush
+every 24 operations. The init markers are MP.flush24, MP.flush48 and
+MP.flushEnd. Confirm the model's actual device submission groups using
+the event timestamps. The driver may also submit commands on its own.
+
+Use one signed build for all interval comparisons. Compare device-clock
+gaps on sampled calls and host latency on other calls. Check ordered
+post entry. A shorter kernel span can move time ahead of the first kernel
+or into the output conversion. Keep the override confined to the isolated profiling process.

@@ -588,10 +588,31 @@ diff --git a/tflite/delegates/gpu/cl/inference_context.cc b/tflite/delegates/gpu
  /* Copyright 2019 The TensorFlow Authors. All Rights Reserved.
  
  Licensed under the Apache License, Version 2.0 (the "License");
-@@ -492,6 +495,22 @@
+@@ -492,6 +495,43 @@
      ops[i] = &nodes_[i].cl_operation;
    }
    recordable_queue_ = CreateRecordableQueue(ops, env->device(), env->context());
++  // Profiling-only control for the 214-dispatch Mali Heavy landmark graph.
++  // Keep the final queue flush and the existing synchronous read dependencies.
++  const char* cadence = std::getenv("FF_POSE_OPENCL_FLUSH");
++  if (cadence && env->device().GetInfo().IsMali() &&
++      execution_hints_.flush_periodically && execution_hints_.flush_period == 24 &&
++      input_ids_.size() == 1 && output_ids_.size() == 5 && nodes_.size() == 214 &&
++      !std::getenv("FF_POSE_OPENCL_REPLAY")) {
++    auto* input = GetTensor(input_ids_[0]);
++    if (input && input->Batch() == 1 && input->Height() == 256 &&
++        input->Width() == 256 && input->Channels() == 3) {
++      if (std::strcmp(cadence, "48") == 0) {
++        execution_hints_.flush_period = 48;
++        PoseTiming marker("MP.flush48");
++      } else if (std::strcmp(cadence, "end") == 0) {
++        execution_hints_.flush_periodically = false;
++        PoseTiming marker("MP.flushEnd");
++      } else if (std::strcmp(cadence, "24") == 0) {
++        PoseTiming marker("MP.flush24");
++      }
++    }
++  }
 +  // Record only the fixed landmark model. Imported inputs and rotating
 +  // outputs bind outside this recording. The internal tensor addresses
 +  // stay fixed for the lifetime of this single-owner inference context.
@@ -611,7 +632,7 @@ diff --git a/tflite/delegates/gpu/cl/inference_context.cc b/tflite/delegates/gpu
  }
  
  absl::Status InferenceContext::InitFromGraphWithTransforms(
-@@ -866,20 +885,25 @@
+@@ -866,20 +906,25 @@
  
  absl::Status InferenceContext::AddToQueue(CLCommandQueue* queue) {
    if (recordable_queue_ && recordable_queue_->IsSupported()) {
@@ -640,7 +661,7 @@ diff --git a/tflite/delegates/gpu/cl/inference_context.cc b/tflite/delegates/gpu
        RETURN_IF_ERROR(node.cl_operation.AddToQueue(queue));
        counter++;
        if (execution_hints_.flush_periodically &&
-@@ -888,6 +912,7 @@
+@@ -888,6 +933,7 @@
        }
      }
    }
