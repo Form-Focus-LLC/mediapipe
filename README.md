@@ -14,21 +14,16 @@ custom Android MediaPipe core and vision binaries. The maintained implementation
 is on the `FORM-FOCUS-MASTER` branch. This summary is limited to source, tests,
 build targets, and technical notes visible in this repository.
 
-### Android pose profiling
+### Android shared pose input
 
-The dev ARM64 build emits MP.* Android System Trace sections around prepared
-packet submission, NNAPI interpreter work, output delivery and graph idle.
-Match MP.submitUs and MP.outputUs inside the synchronous graph call. The
-landmark subgraph retimestamps input, so match MP.invokeId to MP.ackId to
-identify the exact runner across concurrent calls. Discard incomplete pairs.
-MP.invoke.rgba and MP.invoke.fenced identify the
-actual input route. The completion wait includes the outstanding dependency
-and accelerator work. Never add overlapping caller and worker intervals.
+ARM64 tracked NNAPI crops use two hardware buffer registrations per
+prepared session. Each submission claims one slot, consumes its native
+fence or uses a completed producer wait, and restores the interpreter
+binding before acknowledgement. Only a successful invocation can move
+a slot back to idle. Keep the registrations through graph drain and GL
+cleanup. Acquisition and CPU-packed frames use ordinary interpreter input.
+The profiling build at 0be56c9e6 retains the experimental timing markers.
 
-On the prepared NNAPI path, MP.createFence encloses eglCreateSyncKHR.
-MP.flushFence and MP.importFence cover glFlush and NNAPI event creation.
-Pair the three children within the same Android Pose.exportTensorFence
-section. Only a subsequent fenced invocation confirms the selected path.
 Interpreter runners cache model input and output positions at construction
 after feedback setup. Tensor views, handles and allocations remain scoped
 to the invocation. Never persist a borrowed tensor pointer in those lists.

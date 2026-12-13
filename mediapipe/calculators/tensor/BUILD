@@ -931,7 +931,6 @@ cc_library(
     ],
     visibility = ["//visibility:private"],
     deps = [
-        "//mediapipe/framework/port:pose_trace",
         "//mediapipe/framework/port:ret_check",
         "@com_google_absl//absl/cleanup",
         "@com_google_absl//absl/status:statusor",
@@ -968,7 +967,6 @@ cc_library_with_tflite(
         "//mediapipe/framework:mediapipe_profiling",
         "//mediapipe/framework/api2:packet",
         "//mediapipe/framework/formats:tensor",
-        "//mediapipe/framework/port:pose_trace",
         "//mediapipe/framework/port:ret_check",
         "//mediapipe/framework/port:status",
         "@com_google_absl//absl/cleanup",

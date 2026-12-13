@@ -23,7 +23,6 @@
 
 #include "absl/status/status.h"
 #include "mediapipe/framework/calculator_framework.h"
-#include "mediapipe/framework/port/pose_trace.h"
 #include "mediapipe/java/com/google/mediapipe/framework/jni/graph.h"
 #include "mediapipe/java/com/google/mediapipe/framework/jni/jni_util.h"
 
@@ -336,7 +335,6 @@ JNIEXPORT void JNICALL GRAPH_METHOD(nativeWaitUntilGraphIdle)(JNIEnv* env,
                                                               jlong context) {
   mediapipe::android::Graph* mediapipe_graph =
       reinterpret_cast<mediapipe::android::Graph*>(context);
-  mediapipe::pose_trace::Scope idle("MP.waitIdle");
   ThrowIfError(env, mediapipe_graph->WaitUntilIdle(env));
 }
 

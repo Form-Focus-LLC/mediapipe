@@ -41,7 +41,6 @@
 #include "mediapipe/framework/inference_diagnostics_service.h"
 #include "mediapipe/framework/memory_manager.h"
 #include "mediapipe/framework/mediapipe_profiling.h"
-#include "mediapipe/framework/port/pose_trace.h"
 #include "mediapipe/framework/port/ret_check.h"
 #include "mediapipe/framework/port/status_macros.h"
 #include "tflite/builtin_ops.h"
@@ -278,10 +277,7 @@ absl::StatusOr<std::vector<Tensor>> InferenceInterpreterDelegateRunner::Run(
                           diagnostic_record_->requested_backend == "NNAPI" &&
                           diagnostic_record_->model_role == "landmarks" &&
                           interpreter_->inputs().size() == 1;
-#else
-  constexpr bool pose_nnapi = false;
 #endif
-  pose_trace::Scope runner("MP.runner", pose_nnapi);
   RET_CHECK_EQ(tensor_span.size(), input_positions_.size());
 
   // Input tensor views for TfLite custom allocation. They must outlive the
@@ -329,45 +325,38 @@ absl::StatusOr<std::vector<Tensor>> InferenceInterpreterDelegateRunner::Run(
   if (resized_tensor_shapes)
     RET_CHECK_EQ(interpreter_->AllocateTensors(), kTfLiteOk);
 
-  {
-    pose_trace::Scope input("MP.bindInputs", runner.active());
-    // TODO: Replace this using the util function in
-    // inference_calculator_utils.
-    for (int i = 0; i < input_positions_.size(); ++i) {
-      const int input_tensor_index = input_positions_[i];
-      const Tensor& input_tensor = tensor_span[i];
-      // TODO b/329100795 - can TfLite custom allocation work with dynamic
-      // tensors?
-      if (enable_zero_copy_tensor_io_) {
-        ABSL_RETURN_IF_ERROR(TensorDimsAndTypeEqual(
-            input_tensor, *interpreter_->input_tensor(input_tensor_index)));
-        RET_CHECK_EQ(input_tensor.bytes(),
-                     interpreter_->input_tensor(input_tensor_index)->bytes)
-            << "Zero-copy input size differs from the model tensor.";
-        auto input_tensor_view = input_tensor.GetCpuReadView();
-        // SetTfLiteCustomAllocation validates alignment before binding.
-        ABSL_RETURN_IF_ERROR(SetTfLiteCustomAllocation(
-            *interpreter_, input_tensor_view.buffer<const void>(),
-            input_tensor.bytes(), interpreter_->inputs()[input_tensor_index]));
-        input_tensor_views.emplace_back(std::move(input_tensor_view));
-        continue;
-      }
-
-      ABSL_RETURN_IF_ERROR(CopyCpuInputIntoInterpreterTensor(
-          input_tensor, *interpreter_, input_tensor_index));
+  // TODO: Replace this using the util function in
+  // inference_calculator_utils.
+  for (int i = 0; i < input_positions_.size(); ++i) {
+    const int input_tensor_index = input_positions_[i];
+    const Tensor& input_tensor = tensor_span[i];
+    // TODO b/329100795 - can TfLite custom allocation work with dynamic
+    // tensors?
+    if (enable_zero_copy_tensor_io_) {
+      ABSL_RETURN_IF_ERROR(TensorDimsAndTypeEqual(
+          input_tensor, *interpreter_->input_tensor(input_tensor_index)));
+      RET_CHECK_EQ(input_tensor.bytes(),
+                   interpreter_->input_tensor(input_tensor_index)->bytes)
+          << "Zero-copy input size differs from the model tensor.";
+      auto input_tensor_view = input_tensor.GetCpuReadView();
+      // SetTfLiteCustomAllocation validates alignment before binding.
+      ABSL_RETURN_IF_ERROR(SetTfLiteCustomAllocation(
+          *interpreter_, input_tensor_view.buffer<const void>(),
+          input_tensor.bytes(), interpreter_->inputs()[input_tensor_index]));
+      input_tensor_views.emplace_back(std::move(input_tensor_view));
+      continue;
     }
+
+    ABSL_RETURN_IF_ERROR(CopyCpuInputIntoInterpreterTensor(
+        input_tensor, *interpreter_, input_tensor_index));
   }
 
-  {
-    pose_trace::Scope output("MP.allocateOutputs", runner.active());
-    ABSL_ASSIGN_OR_RETURN(
-        output_tensors,
-        AllocateOutputTensors(output_positions_,
-                              *interpreter_, memory_manager_));
-  }
+  ABSL_ASSIGN_OR_RETURN(
+      output_tensors,
+      AllocateOutputTensors(output_positions_,
+                            *interpreter_, memory_manager_));
 
   if (enable_zero_copy_tensor_io_) {
-    pose_trace::Scope outputs("MP.bindOutputs", runner.active());
     for (int i = 0; i < output_positions_.size(); ++i) {
       const int output_tensor_index = output_positions_[i];
       Tensor& tensor = output_tensors[i];
@@ -382,7 +371,6 @@ absl::StatusOr<std::vector<Tensor>> InferenceInterpreterDelegateRunner::Run(
   // Reallocation is needed for memory sanity.
   if (resized_tensor_shapes || !input_tensor_views.empty() ||
       !output_tensor_views.empty()) {
-    pose_trace::Scope allocate("MP.allocateTensors", runner.active());
     RET_CHECK_EQ(interpreter_->AllocateTensors(), kTfLiteOk);
   }
 
@@ -416,7 +404,6 @@ absl::StatusOr<std::vector<Tensor>> InferenceInterpreterDelegateRunner::Run(
     }
   }
   if (enable_zero_copy_tensor_io_) {
-    pose_trace::Scope restore("MP.restoreBindings", runner.active());
     ABSL_RETURN_IF_ERROR(RestoreIdleBindings());
     std::move(detach_borrowed_tensors).Cancel();
     input_tensor_views.clear();
