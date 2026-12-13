@@ -37,6 +37,7 @@
 #include "mediapipe/framework/memory_manager.h"
 #include "mediapipe/framework/memory_manager_service.h"
 #include "mediapipe/framework/port/logging.h"
+#include "mediapipe/framework/port/pose_trace.h"
 #include "mediapipe/framework/port/status_macros.h"
 #include "mediapipe/framework/port/threadpool.h"
 #include "mediapipe/framework/tool/executor_util.h"
@@ -104,6 +105,10 @@ class CallbackHandler {
   }
 
   void PacketListCallback(const std::vector<Packet>& packets) {
+    pose_trace::Scope callback("MP.outputCallback");
+    if (callback.active() && !packets.empty()) {
+      callback.Counter("MP.outputUs", packets.front().Timestamp().Value());
+    }
     context_->CallbackToJava(mediapipe::java::GetJNIEnv(), java_callback_,
                              packets);
   }

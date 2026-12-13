@@ -41,6 +41,7 @@
 #include "mediapipe/framework/inference_diagnostics_service.h"
 #include "mediapipe/framework/memory_manager.h"
 #include "mediapipe/framework/mediapipe_profiling.h"
+#include "mediapipe/framework/port/pose_trace.h"
 #include "mediapipe/framework/port/ret_check.h"
 #include "mediapipe/framework/port/status_macros.h"
 #include "tflite/builtin_ops.h"
@@ -257,6 +258,15 @@ class InferenceInterpreterDelegateRunner : public InferenceRunner {
 absl::StatusOr<std::vector<Tensor>> InferenceInterpreterDelegateRunner::Run(
     CalculatorContext* cc, const TensorSpan& tensor_span) {
   RET_CHECK(interpreter_) << "Runner was closed after custom allocation cleanup failed.";
+#ifdef MEDIAPIPE_ANDROID_NNAPI_POSE_INPUT
+  const bool pose_nnapi = enable_zero_copy_tensor_io_ && diagnostic_record_ &&
+                          diagnostic_record_->requested_backend == "NNAPI" &&
+                          diagnostic_record_->model_role == "landmarks" &&
+                          interpreter_->inputs().size() == 1;
+#else
+  constexpr bool pose_nnapi = false;
+#endif
+  pose_trace::Scope runner("MP.runner", pose_nnapi);
   const int num_feedback_tensors =
       feedback_manager_ ? feedback_manager_->GetNumberOfFeedbackTensors() : 0;
 
@@ -337,6 +347,7 @@ absl::StatusOr<std::vector<Tensor>> InferenceInterpreterDelegateRunner::Run(
     RET_CHECK_EQ(interpreter_->AllocateTensors(), kTfLiteOk);
 
   {
+    pose_trace::Scope input("MP.bindInputs", runner.active());
     // TODO: Replace this using the util function in
     // inference_calculator_utils.
     for (int i = 0; i < input_indices_excluding_feedback_tensors.size(); ++i) {
@@ -370,6 +381,7 @@ absl::StatusOr<std::vector<Tensor>> InferenceInterpreterDelegateRunner::Run(
   }
 
   {
+    pose_trace::Scope output("MP.allocateOutputs", runner.active());
     ABSL_ASSIGN_OR_RETURN(
         output_tensors,
         AllocateOutputTensors(output_indices_excluding_feedback_tensors,
@@ -377,6 +389,7 @@ absl::StatusOr<std::vector<Tensor>> InferenceInterpreterDelegateRunner::Run(
   }
 
   if (enable_zero_copy_tensor_io_) {
+    pose_trace::Scope outputs("MP.bindOutputs", runner.active());
     for (int i = 0; i < output_indices_excluding_feedback_tensors.size(); ++i) {
       const int output_tensor_index =
           output_indices_excluding_feedback_tensors[i];
@@ -392,6 +405,7 @@ absl::StatusOr<std::vector<Tensor>> InferenceInterpreterDelegateRunner::Run(
   // Reallocation is needed for memory sanity.
   if (resized_tensor_shapes || !input_tensor_views.empty() ||
       !output_tensor_views.empty()) {
+    pose_trace::Scope allocate("MP.allocateTensors", runner.active());
     RET_CHECK_EQ(interpreter_->AllocateTensors(), kTfLiteOk);
   }
 
@@ -400,10 +414,7 @@ absl::StatusOr<std::vector<Tensor>> InferenceInterpreterDelegateRunner::Run(
     MEDIAPIPE_PROFILING(CPU_TASK_INVOKE, cc);
     TfLiteStatus invoke_status;
 #ifdef MEDIAPIPE_ANDROID_NNAPI_POSE_INPUT
-    if (enable_zero_copy_tensor_io_ && diagnostic_record_ &&
-        diagnostic_record_->requested_backend == "NNAPI" &&
-        diagnostic_record_->model_role == "landmarks" &&
-        interpreter_->inputs().size() == 1) {
+    if (pose_nnapi) {
       ABSL_ASSIGN_OR_RETURN(invoke_status,
                             pose_input_.Invoke(*interpreter_, delegate_.get()));
     } else
@@ -428,6 +439,7 @@ absl::StatusOr<std::vector<Tensor>> InferenceInterpreterDelegateRunner::Run(
     }
   }
   if (enable_zero_copy_tensor_io_) {
+    pose_trace::Scope restore("MP.restoreBindings", runner.active());
     ABSL_RETURN_IF_ERROR(RestoreIdleBindings());
     std::move(detach_borrowed_tensors).Cancel();
     input_tensor_views.clear();

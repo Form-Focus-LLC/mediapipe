@@ -20,7 +20,10 @@
 #include "absl/status/statusor.h"
 #include "tflite/interpreter.h"
 
+struct NnApi;
+
 namespace mediapipe::pose_pipe {
+const NnApi* ExecutionApi();
 struct Slot;
 
 // One binding per landmark interpreter. Serialized by the runner. The two

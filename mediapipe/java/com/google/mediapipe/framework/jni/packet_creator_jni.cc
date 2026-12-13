@@ -47,6 +47,7 @@
 #include "mediapipe/framework/packet.h"
 #include "mediapipe/framework/port/core_proto_inc.h"
 #include "mediapipe/framework/port/logging.h"
+#include "mediapipe/framework/port/pose_trace.h"
 #include "mediapipe/framework/port/ret_check.h"
 #include "mediapipe/framework/port/status_macros.h"
 #include "mediapipe/java/com/google/mediapipe/framework/jni/colorspace.h"
@@ -546,8 +547,11 @@ absl::Status SubmitPreparedPoseFrame(mediapipe::android::Graph* graph,
                                       std::memory_order_acq_rel);
                                 })
           .At(timestamp);
-  ABSL_RETURN_IF_ERROR(
-      graph->AddPacketToInputStream(session->tensor_stream, std::move(tensors)));
+  {
+    mediapipe::pose_trace::Scope enqueue("MP.enqueueTensor");
+    ABSL_RETURN_IF_ERROR(
+        graph->AddPacketToInputStream(session->tensor_stream, std::move(tensors)));
+  }
   std::move(poison).Cancel();
   return absl::OkStatus();
 }
@@ -818,6 +822,8 @@ JNIEXPORT void JNICALL PACKET_CREATOR_METHOD(nativeReleasePreparedPoseSlot)(
 JNIEXPORT void JNICALL PACKET_CREATOR_METHOD(nativeSubmitPreparedPoseFrame)(
     JNIEnv* env, jobject, jlong context, jlong handle, jint slot, jlong timestamp,
     jboolean reset_tracking) {
+  mediapipe::pose_trace::Scope submit("MP.submit");
+  submit.Counter("MP.submitUs", timestamp);
   const absl::Status status = SubmitPreparedPoseFrame(
       reinterpret_cast<mediapipe::android::Graph*>(context),
       PreparedPoseSessionFromHandle(handle), slot, timestamp,
@@ -836,6 +842,7 @@ JNIEXPORT jboolean JNICALL PACKET_CREATOR_METHOD(nativeWriteFlatPoseResult)(
     JNIEnv* env, jclass clazz, jlong landmarks, jlong world_landmarks,
     jlong auxiliary_landmarks, jlong pose_rects, jboolean pose_detector_ran,
     jfloatArray out) {
+  mediapipe::pose_trace::Scope write("MP.writeFlatResult");
   if (out == nullptr || env->GetArrayLength(out) < kFlatPoseSize) {
     ThrowIfError(env, absl::InvalidArgumentError(absl::StrCat(
                           "Flat pose result needs ", kFlatPoseSize, " floats.")));

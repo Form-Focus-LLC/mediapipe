@@ -931,11 +931,13 @@ cc_library(
     ],
     visibility = ["//visibility:private"],
     deps = [
+        "//mediapipe/framework/port:pose_trace",
         "//mediapipe/framework/port:ret_check",
         "@com_google_absl//absl/cleanup",
         "@com_google_absl//absl/status:statusor",
         "@litert//tflite:framework_stable",
         "@litert//tflite/delegates/nnapi:nnapi_delegate",
+        "@litert//tflite/nnapi:nnapi_implementation",
     ],
 )
 
@@ -966,6 +968,7 @@ cc_library_with_tflite(
         "//mediapipe/framework:mediapipe_profiling",
         "//mediapipe/framework/api2:packet",
         "//mediapipe/framework/formats:tensor",
+        "//mediapipe/framework/port:pose_trace",
         "//mediapipe/framework/port:ret_check",
         "//mediapipe/framework/port:status",
         "@com_google_absl//absl/cleanup",
@@ -1026,6 +1029,9 @@ cc_library(
     local_defines = select({
         ":force_cpu_inference": ["MEDIAPIPE_FORCE_CPU_INFERENCE=1"],
         "//conditions:default": ["MEDIAPIPE_FORCE_CPU_INFERENCE=0"],
+    }) + select({
+        "//mediapipe:android_arm64": ["MEDIAPIPE_ANDROID_NNAPI_POSE_INPUT"],
+        "//conditions:default": [],
     }),
     deps = [
         ":inference_calculator_interface",
@@ -1051,6 +1057,9 @@ cc_library(
     ] + select({
         "//conditions:default": [],
         "//mediapipe:android": ["@litert//tflite/delegates/nnapi:nnapi_delegate"],
+    }) + select({
+        "//mediapipe:android_arm64": [":nnapi_pose_input"],
+        "//conditions:default": [],
     }),
     alwayslink = 1,
 )

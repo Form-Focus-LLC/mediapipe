@@ -37,6 +37,9 @@
 #include "mediapipe/framework/port/status_macros.h"
 #if defined(MEDIAPIPE_ANDROID)
 #include "tflite/delegates/nnapi/nnapi_delegate.h"
+#if defined(MEDIAPIPE_ANDROID_NNAPI_POSE_INPUT)
+#include "mediapipe/calculators/tensor/nnapi_pose_input.h"
+#endif
 #endif  // ANDROID
 #include "tflite/delegates/xnnpack/xnnpack_delegate.h"
 
@@ -282,7 +285,12 @@ InferenceCalculatorCpuImpl::MaybeCreateDelegate(
         (nnapi.has_accelerator_name() && !nnapi.accelerator_name().empty())
             ? nnapi.accelerator_name().c_str()
             : nullptr;
+#if defined(MEDIAPIPE_ANDROID_NNAPI_POSE_INPUT)
+    auto* raw_delegate =
+        new tflite::StatefulNnApiDelegate(pose_pipe::ExecutionApi(), options);
+#else
     auto* raw_delegate = new tflite::StatefulNnApiDelegate(options);
+#endif
     diagnostics_config->get_delegate_errno = [raw_delegate]() {
       return raw_delegate->GetNnApiErrno();
     };

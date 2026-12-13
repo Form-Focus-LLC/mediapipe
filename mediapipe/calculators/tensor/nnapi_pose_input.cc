@@ -26,7 +26,9 @@
 #include <arm_neon.h>
 #include <dlfcn.h>
 #include <jni.h>
+#include <unistd.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -35,14 +37,108 @@
 #include <utility>
 
 #include "absl/cleanup/cleanup.h"
+#include "mediapipe/framework/port/pose_trace.h"
 #include "mediapipe/framework/port/ret_check.h"
 #include "tflite/delegates/nnapi/nnapi_delegate.h"
 #include "tflite/interpreter.h"
+#include "tflite/nnapi/nnapi_implementation.h"
 
 namespace mediapipe::pose_pipe {
 constexpr int kBytes = 256 * 256 * 3 * sizeof(float);
 using Clock = std::chrono::steady_clock;
 using NnDelegate = tflite::StatefulNnApiDelegate;
+
+namespace {
+struct FreeEvent {
+  void operator()(ANeuralNetworksEvent* event) const {
+    NnApiImplementation()->ANeuralNetworksEvent_free(event);
+  }
+};
+using Event = std::unique_ptr<ANeuralNetworksEvent, FreeEvent>;
+
+// Owned by the synchronous Invoke stack on the graph worker, which may
+// differ from the EGL owner. Each lane has its own dependency.
+struct Dependency {
+  const ANeuralNetworksEvent* event;
+  bool consumed = false;
+};
+thread_local Dependency* pending = nullptr;
+
+int Compute(ANeuralNetworksExecution* execution, ANeuralNetworksBurst* burst) {
+  const auto* api = NnApiImplementation();
+  if (!pending) {
+    pose_trace::Scope compute(burst ? "MP.burstCompute" : "MP.compute");
+    return burst ? api->ANeuralNetworksExecution_burstCompute(execution, burst)
+                 : api->ANeuralNetworksExecution_compute(execution);
+  }
+  if (pending->consumed) return ANEURALNETWORKS_BAD_STATE;
+  pending->consumed = true;
+  ANeuralNetworksEvent* done = nullptr;
+  int status;
+  {
+    pose_trace::Scope submit("MP.submitDependency");
+    status = api->ANeuralNetworksExecution_startComputeWithDependencies(
+        execution, &pending->event, 1, 0, &done);
+  }
+  Event completion(done);
+  if (status != ANEURALNETWORKS_NO_ERROR) return status;
+  if (!completion) return ANEURALNETWORKS_OP_FAILED;
+  // LiteRT reads outputs immediately after this callback. Never retry a
+  // submitted execution or recycle the slot before completion.
+  pose_trace::Scope wait("MP.waitCompletion");
+  return api->ANeuralNetworksEvent_wait(completion.get());
+}
+
+Event ExportFence() {
+  const auto* api = NnApiImplementation();
+  static auto create = reinterpret_cast<PFNEGLCREATESYNCKHRPROC>(
+      eglGetProcAddress("eglCreateSyncKHR"));
+  static auto destroy = reinterpret_cast<PFNEGLDESTROYSYNCKHRPROC>(
+      eglGetProcAddress("eglDestroySyncKHR"));
+  static auto duplicate = reinterpret_cast<PFNEGLDUPNATIVEFENCEFDANDROIDPROC>(
+      eglGetProcAddress("eglDupNativeFenceFDANDROID"));
+  if (!create || !destroy || !duplicate || api->android_sdk_version < 30 ||
+      !api->ANeuralNetworksEvent_createFromSyncFenceFd ||
+      !api->ANeuralNetworksExecution_startComputeWithDependencies ||
+      !api->ANeuralNetworksEvent_wait || !api->ANeuralNetworksEvent_free)
+    return {};
+  EGLDisplay display = eglGetCurrentDisplay();
+  if (display == EGL_NO_DISPLAY) return {};
+  EGLSyncKHR fence = create(display, EGL_SYNC_NATIVE_FENCE_ANDROID, nullptr);
+  if (fence == EGL_NO_SYNC_KHR) return {};
+  {
+    pose_trace::Scope flush("MP.flushFence");
+    glFlush();
+  }
+  const int fd = duplicate(display, fence);
+  const auto destroyed = destroy(display, fence);
+  if (fd < 0) return {};
+  auto close_fd = absl::MakeCleanup([fd] { close(fd); });
+  if (!destroyed) return {};
+  ANeuralNetworksEvent* raw = nullptr;
+  int status;
+  {
+    pose_trace::Scope import_event("MP.importFence");
+    status = api->ANeuralNetworksEvent_createFromSyncFenceFd(fd, &raw);
+  }
+  Event event(raw);
+  if (status != ANEURALNETWORKS_NO_ERROR) return {};
+  return event;
+}
+}  // namespace
+
+// Private copy. Ordinary/acquisition frames retain the driver's stock calls.
+const NnApi* ExecutionApi() {
+  static const NnApi api = [] {
+    NnApi copy = *NnApiImplementation();
+    copy.ANeuralNetworksExecution_compute =
+        [](ANeuralNetworksExecution* e) { return Compute(e, nullptr); };
+    // LiteRT forces bursts on some driver feature levels despite the options.
+    copy.ANeuralNetworksExecution_burstCompute = &Compute;
+    return copy;
+  }();
+  return &api;
+}
 
 // Graph workers can differ from the EGL owner. The key is the actual borrowed
 // tensor address, never a timestamp or a lane index shared across generations.
@@ -54,9 +150,11 @@ struct Slot {
   void (*free_memory)(ANeuralNetworksMemory*) = nullptr;
   NnDelegate* owner = nullptr;
   TfLiteBufferHandle handle = kTfLiteNullBufferHandle;
+  Event dependency;
   bool direct = false;
   enum { Idle, Armed, Running, Complete } state = Idle;
   int64_t invoke_ns = 0;
+  int64_t trace_id = 0;
   jlong token = 0;
 
   ~Slot() {
@@ -71,6 +169,15 @@ std::shared_ptr<Slot> slots[2];
 // Never retain the registry mutex across a driver call, GL wait or inference.
 std::unordered_map<const void*, std::shared_ptr<Slot>> live;
 jlong next_token = 0;
+// The landmark subgraph rewrites timestamps. Carry an independent ID through
+// the exclusive slot until acknowledgement, without publishing addresses.
+std::atomic<int64_t> next_trace_id{0};
+
+void TraceAck(int64_t id) {
+  if (!id) return;
+  pose_trace::Scope ack("MP.ack");
+  ack.Counter("MP.ackId", id);
+}
 
 // Kept loaded for the lifetime of the JNI DSO, including late graph teardown.
 static int Import(Slot& s) {
@@ -143,16 +250,40 @@ extern "C" JNIEXPORT jboolean JNICALL PIPE_JNI(begin)(JNIEnv* env, jobject,
   return true;
 }
 
-extern "C" JNIEXPORT jlong JNICALL PIPE_JNI(end)(JNIEnv* env, jobject,
-                                                 jobject cpu, jlong token) {
+// 1 = armed, 0 = caller must perform its bounded GL wait before begin(),
+// -1 = stale registration. No driver operation runs under the registry lock.
+extern "C" JNIEXPORT jint JNICALL PIPE_JNI(beginFenced)(
+    JNIEnv* env, jobject, jobject cpu, jlong token) {
   const void* key = cpu ? env->GetDirectBufferAddress(cpu) : nullptr;
+  Event event = ExportFence();
   std::lock_guard<std::mutex> lock(guard);
   auto it = live.find(key);
   if (it == live.end() || it->second->token != token ||
-      it->second->state != Slot::Complete)
+      it->second->state != Slot::Idle)
     return -1;
-  it->second->state = Slot::Idle;
-  return it->second->invoke_ns;
+  if (!event) return 0;
+  it->second->dependency = std::move(event);
+  it->second->direct = true;
+  it->second->state = Slot::Armed;
+  return 1;
+}
+
+extern "C" JNIEXPORT jlong JNICALL PIPE_JNI(end)(JNIEnv* env, jobject,
+                                                 jobject cpu, jlong token) {
+  const void* key = cpu ? env->GetDirectBufferAddress(cpu) : nullptr;
+  int64_t id, ns;
+  {
+    std::lock_guard<std::mutex> lock(guard);
+    auto it = live.find(key);
+    if (it == live.end() || it->second->token != token ||
+        it->second->state != Slot::Complete)
+      return -1;
+    id = it->second->trace_id;
+    ns = it->second->invoke_ns;
+    it->second->state = Slot::Idle;
+  }
+  TraceAck(id);
+  return ns;
 }
 
 // The graph has drained and destroyed its prepared CPU buffers by now. Do not
@@ -233,11 +364,17 @@ extern "C" JNIEXPORT jboolean JNICALL PIPE_JNI(arm)(JNIEnv* env, jobject,
 }
 
 extern "C" JNIEXPORT jlong JNICALL PIPE_JNI(finish)(JNIEnv*, jobject, jint i) {
-  std::lock_guard<std::mutex> lock(guard);
-  if (i < 0 || i >= 2 || !slots[i] || slots[i]->state != Slot::Complete)
-    return -1;
-  slots[i]->state = Slot::Idle;
-  return slots[i]->invoke_ns;
+  int64_t id, ns;
+  {
+    std::lock_guard<std::mutex> lock(guard);
+    if (i < 0 || i >= 2 || !slots[i] || slots[i]->state != Slot::Complete)
+      return -1;
+    id = slots[i]->trace_id;
+    ns = slots[i]->invoke_ns;
+    slots[i]->state = Slot::Idle;
+  }
+  TraceAck(id);
+  return ns;
 }
 
 #undef PIPE_JNI
@@ -263,17 +400,25 @@ absl::StatusOr<TfLiteStatus> Binding::Invoke(tflite::Interpreter& interpreter,
   auto* tensor = interpreter.input_tensor(0);
   // A failed detach must never make a later RGBA frame read stale shared input.
   RET_CHECK(tensor->buffer_handle == kTfLiteNullBufferHandle);
-  auto s = Claim(tensor->data.raw);
+  auto s = [&] {
+    pose_trace::Scope claim("MP.claimSlot");
+    return Claim(tensor->data.raw);
+  }();
   if (!s) return interpreter.Invoke();  // Acquisition or uninstrumented input.
   int64_t ns = -1;
+  int64_t id = 0;
   auto complete = absl::MakeCleanup([&] {
     std::lock_guard<std::mutex> lock(guard);
     s->invoke_ns = ns;
+    s->trace_id = id;
     s->state = Slot::Complete;
   });
+  Event fence = std::move(s->dependency);
+  RET_CHECK(!pending);
   RET_CHECK(tensor->type == kTfLiteFloat32 && tensor->bytes == kBytes &&
             tensor->buffer_handle == kTfLiteNullBufferHandle && delegate);
   if (s->direct) {
+    pose_trace::Scope bind("MP.attachHandle");
     // SignatureRunner exposes non-releasing swaps. Interpreter::SetBufferHandle
     // would free the registration every time we restore the CPU input.
     if (!signature) {
@@ -293,18 +438,34 @@ absl::StatusOr<TfLiteStatus> Binding::Invoke(tflite::Interpreter& interpreter,
     RET_CHECK_EQ(signature->SetInputBufferHandle(input, s->handle, nn, false),
                  kTfLiteOk);
   }
-  auto start = Clock::now();
-  auto status = interpreter.Invoke();
-  ns =
-      std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start)
-          .count();
+  Dependency dependency{fence.get()};
+  TfLiteStatus status;
+  {
+    pose_trace::Scope invoke(fence       ? "MP.invoke.fenced"
+                             : s->direct ? "MP.invoke.shared"
+                                         : "MP.invoke.rgba");
+    if (invoke.active()) {
+      id = next_trace_id.fetch_add(1, std::memory_order_relaxed) + 1;
+      invoke.Counter("MP.invokeId", id);
+    }
+    auto start = Clock::now();
+    status = [&] {
+      if (fence) pending = &dependency;
+      auto clear = absl::MakeCleanup([] { pending = nullptr; });
+      return interpreter.Invoke();
+    }();
+    ns = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start)
+             .count();
+  }
   // Detach even on error. Keep the registration and its execution-cache
   // identity alive across frames. The next invocation may be acquisition.
   if (s->direct) {
+    pose_trace::Scope detach("MP.detachHandle");
     RET_CHECK_EQ(signature->SetInputBufferHandle(input, kTfLiteNullBufferHandle,
                                                  delegate, false),
                  kTfLiteOk);
   }
+  RET_CHECK(!fence || dependency.consumed);
   return status;
 }
 }  // namespace mediapipe::pose_pipe

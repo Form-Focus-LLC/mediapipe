@@ -14,6 +14,17 @@ custom Android MediaPipe core and vision binaries. The maintained implementation
 is on the `FORM-FOCUS-MASTER` branch. This summary is limited to source, tests,
 build targets, and technical notes visible in this repository.
 
+### Android pose profiling
+
+The dev ARM64 build emits MP.* Android System Trace sections around prepared
+packet submission, NNAPI interpreter work, output delivery and graph idle.
+Match MP.submitUs and MP.outputUs inside the synchronous graph call. The
+landmark subgraph retimestamps input, so match MP.invokeId to MP.ackId to
+identify the exact runner across concurrent calls. Discard incomplete pairs.
+MP.invoke.rgba and MP.invoke.fenced identify the
+actual input route. The completion wait includes the outstanding dependency
+and accelerator work. Never add overlapping caller and worker intervals.
+
 ### Binary-facing changes
 
 * `PoseLandmarker` accepts app-prepared CPU tensors and OpenGL shader-storage
