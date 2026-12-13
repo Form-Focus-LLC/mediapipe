@@ -60,3 +60,16 @@ inference. Never recycle it while CL can still read it. An invalid fence,
 an interrupted graph or a failed drain invalidates that run. Tear down the
 test process before starting another trial. Production recovery, device
 qualification and cross-model validation are outside this experiment.
+
+
+## Queue timing control
+
+Set FF_POSE_OPENCL_EVENTS=1 before creating any graph in a fresh test
+process. The regular in-order CL queue then enables profiling. Every
+synchronous buffer read requests a completion event. After that same
+blocking call returns, MP.queueNs, MP.pendingNs and MP.transferNs give
+the queued-to-submit, submit-to-start and execution intervals on the
+device clock. MP.outputBytes identifies the read size. Reject missing
+events and MP.invalidClock. No additional model execution or GPU wait
+is issued. Keep the switch identical for both sides of a comparison.
+The events do not identify which earlier graph or kernel delayed a read.

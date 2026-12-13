@@ -259,19 +259,78 @@ diff --git a/tflite/delegates/gpu/cl/api.cc b/tflite/delegates/gpu/cl/api.cc
 diff --git a/tflite/delegates/gpu/cl/cl_command_queue.cc b/tflite/delegates/gpu/cl/cl_command_queue.cc
 --- a/tflite/delegates/gpu/cl/cl_command_queue.cc
 +++ b/tflite/delegates/gpu/cl/cl_command_queue.cc
-@@ -1,3 +1,4 @@
+@@ -1,3 +1,5 @@
++#include <cstdlib>
 +#include "mediapipe/framework/port/pose_timing.h"
  /* Copyright 2019 The TensorFlow Authors. All Rights Reserved.
  
  Licensed under the Apache License, Version 2.0 (the "License");
-@@ -154,6 +155,7 @@
+@@ -150,12 +152,52 @@
+   return absl::OkStatus();
+ }
+ 
++// One fresh process per trial. The harness sets this before graph creation.
++static bool PoseReadEventsEnabled() {
++  static const bool enabled = [] {
++    const char* value = std::getenv("FF_POSE_OPENCL_EVENTS");
++    return value && value[0] == '1' && value[1] == 0;
++  }();
++  return enabled;
++}
++
+ absl::Status CLCommandQueue::EnqueueReadBuffer(cl_mem memory,
                                                 size_t size_in_bytes, void* data,
                                                 bool async) {
    const cl_bool blocking = async ? CL_FALSE : CL_TRUE;
+-  auto error_code = clEnqueueReadBuffer(
+-      queue_, memory, blocking, 0, size_in_bytes, data, 0, nullptr, nullptr);
 +  ::mediapipe::pose_trace::Scope read(async ? "MP.clAsyncRead" : "MP.clSyncRead");
-   auto error_code = clEnqueueReadBuffer(
-       queue_, memory, blocking, 0, size_in_bytes, data, 0, nullptr, nullptr);
++  cl_event event = nullptr;
++  cl_int error_code;
++  {
++    ::mediapipe::pose_trace::Scope call("MP.clReadCall");
++    error_code = clEnqueueReadBuffer(
++        queue_, memory, blocking, 0, size_in_bytes, data, 0, nullptr,
++        async || !PoseReadEventsEnabled() ? nullptr : &event);
++  }
++  if (error_code == CL_SUCCESS && event) {
++    // Blocking read has completed. No replay, marker command, or new wait.
++    ::mediapipe::pose_trace::Scope timing("MP.readEvent");
++    cl_ulong q = 0, sub = 0, start = 0, end = 0;
++    auto query = [event](cl_profiling_info field, cl_ulong* value) {
++      return clGetEventProfilingInfo(event, field, sizeof(cl_ulong), value, nullptr) == CL_SUCCESS;
++    };
++    const bool ok = query(CL_PROFILING_COMMAND_QUEUED, &q) &&
++                    query(CL_PROFILING_COMMAND_SUBMIT, &sub) &&
++                    query(CL_PROFILING_COMMAND_START, &start) &&
++                    query(CL_PROFILING_COMMAND_END, &end) &&
++                    q > 0 && q <= sub && sub <= start && start <= end;
++    if (ok) {
++      timing.Counter("MP.queueNs", sub - q);
++      timing.Counter("MP.pendingNs", start - sub);
++      timing.Counter("MP.transferNs", end - start);
++      timing.Counter("MP.outputBytes", size_in_bytes);
++    } else {
++      ::mediapipe::pose_trace::Scope invalid("MP.invalidClock");
++    }
++    if (clReleaseEvent(event) != CL_SUCCESS) {
++      return absl::InternalError("CL read profiling event release failed");
++    }
++  }
    if (error_code != CL_SUCCESS) {
+     return absl::UnknownError(
+         absl::StrCat("Failed to read data from GPU (clEnqueueReadBuffer) - ",
+@@ -338,7 +380,9 @@
+                                   CLCommandQueue* result) {
+   int error_code;
+   cl_command_queue queue =
+-      clCreateCommandQueue(context.context(), device.id(), 0, &error_code);
++      clCreateCommandQueue(context.context(), device.id(),
++                           PoseReadEventsEnabled() ? CL_QUEUE_PROFILING_ENABLE : 0,
++                           &error_code);
+   if (!queue) {
+     return absl::UnknownError(
+         absl::StrCat("Failed to create a command queue - ",
 diff --git a/tflite/delegates/gpu/cl/gl_interop.cc b/tflite/delegates/gpu/cl/gl_interop.cc
 --- a/tflite/delegates/gpu/cl/gl_interop.cc
 +++ b/tflite/delegates/gpu/cl/gl_interop.cc
